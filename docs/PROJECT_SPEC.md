@@ -1,10 +1,39 @@
 # FunLab project specification
 
-FunLab helps adults find a screen-free game for children. Describe the group in Hebrew or English to get up to three games with short instructions and sources, or request a custom activity.
+FunLab helps adults find a screen-free game for children. Describe the group in Hebrew or English to get up to three games with short instructions, or request a custom activity.
 
 ## Data
 
-Use the 139 documented games in the read-only MCP catalog. Keep stable IDs, field-level sources and `null` for unknown facts. Age, group size, time, equipment, venue and access needs are optional. Cite any professional guidance used to explain an adaptation.
+Use the 361 documented games in `data/catalog/activities.json` through the read-only MCP catalog.
+
+```ts
+type Range<T> = {
+  min: T | null;
+  max: T | null;
+};
+
+type Activity = {
+  id: string;
+  name: string;
+  instructions: string;
+  tags: string[];
+  recommendedAge: Range<number> | null;
+  recommendedGrades: Range<string> | null;
+  participantCount: Range<number> | null;
+  durationMinutes: Range<number> | null;
+  materials: string[] | null;
+  environments: string[] | null;
+  constraints: string[] | null;
+};
+
+type Catalog = Activity[];
+```
+
+Keep each `id` stable. Use `name` and `instructions` on game cards and `tags` for activity types and play mechanics in search. Use the ranges, `materials`, `environments` and `constraints` to check fit. Age is in years, duration is in minutes and grades retain their source labels, such as `Pre-K`, `K` and `3`. Keep a grade recommendation in `recommendedGrades` and use `recommendedAge` for a documented age recommendation.
+
+`null` marks an undocumented field or range bound. `materials: []` means the documented version requires no equipment. Venue tags describe the setting and `constraints` hold documented conditions, such as four identifiable corners. Evaluate access needs against documented requirements and report unknown fit when the record lacks evidence.
+
+Name the guide when using professional guidance to explain an adaptation.
 
 ## Chat conversation
 
@@ -16,7 +45,7 @@ Use the 139 documented games in the read-only MCP catalog. Keep stable IDs, fiel
 ## Code and LLM responsibilities
 
 - **LLM.** Receives the latest message, known details, the pending question and any recent turns needed for context. Returns intent, explicit updates and wording for the reply or custom brief.
-- **Code.** Owns the chat state, checks the model's response shape and decides whether the question is resolved. Reads catalog facts through MCP, checks stated must-haves before showing a match, and presents the game and source. Saves custom requests and returns their IDs.
+- **Code.** Owns the chat state, checks the model's response shape and decides whether the question is resolved. Reads catalog facts through MCP, checks stated must-haves before showing a match, and presents the game. Saves custom requests and returns their IDs.
 
 ## File layout
 
@@ -43,7 +72,9 @@ src/
     custom-requests.ts
 data/
   catalog/activities.json
-  knowledge/sections.json
+  catalog/sources/
+  knowledge/sources.json
+  knowledge/guides/
 tests/
   conversation.test.ts
 package.json
@@ -57,7 +88,7 @@ README.md
 ### Page and HTTP routes
 
 - **`src/app/layout.tsx`** defines the shared page shell. **`src/app/page.tsx`** mounts `Chat` with the selected language.
-- **`src/ui/Chat.tsx`** renders messages, game cards with sources, one open question and the custom request brief. `sendMessage(text)` sends the current chat state with the new message, then stores the returned state. `submitCustomRequest(draft)` sends the displayed brief and shows the returned ID. The UI holds the state in the open page and prevents overlapping submissions.
+- **`src/ui/Chat.tsx`** renders messages, game cards, one open question and the custom request brief. `sendMessage(text)` sends the current chat state with the new message, then stores the returned state. `submitCustomRequest(draft)` sends the displayed brief and shows the returned ID. The UI holds the state in the open page and prevents overlapping submissions.
 - **`src/app/api/chat/route.ts`** exposes `POST /api/chat`. `POST()` reads the incoming request, calls `handleTurn()` and returns its response. A clarification is a normal response that completes this HTTP request.
 - **`src/app/api/custom-requests/route.ts`** exposes `POST /api/custom-requests`. `POST()` reads the draft ID and brief, calls `saveCustomRequest()` and returns the saved request ID.
 
@@ -69,14 +100,14 @@ README.md
 
 ### Catalog, guidance and storage
 
-- **`src/server/catalog.ts`** reads `data/catalog/activities.json`. `searchGames(request)` returns a shortlist. `getGame(id)` resolves the documented instructions, equipment and sources. `checkFit(game, request)` returns supported, conflicting or unknown results for each supplied limit. Catalog records supply the factual fields of each game card.
+- **`src/server/catalog.ts`** reads `data/catalog/activities.json`. `searchGames(request)` uses `tags` to find games matching the goal and returns a shortlist. `getGame(id)` resolves the documented instructions and equipment. `checkFit(game, request)` returns supported, conflicting or unknown results for each supplied limit.
 - **`src/server/catalog-mcp.ts`** owns the read-only tool boundary. `createCatalogServer()` registers `search_activities`, `get_activity_details` and `check_activity_constraints` over the catalog functions. `lookupGames(request)` searches and checks candidates through MCP in a fixed order. `getGameDetails(id)` fetches the detailed record after the chat chooses a game. Return distinct results for a missing ID, an empty search and an unavailable catalog.
-- **`src/server/guidance.ts`** serves an answer that needs professional guidance. `findGuidance(query)` reads `data/knowledge/sections.json` and returns a small number of relevant professional excerpts with their IDs and sources. The chat can display these excerpts with the game instructions. Catalog fit still comes from `checkFit()`.
+- **`src/server/guidance.ts`** serves an answer that needs professional guidance. `findGuidance(query)` returns a small number of relevant passages with their guide IDs and titles. Ingest the UTF-8 Markdown files listed under `path` in `data/knowledge/sources.json`. Use the guidance to suggest a suitable activity style and adaptation. Add a game card when `checkFit()` finds a documented match.
 - **`src/server/custom-requests.ts`** owns SQLite storage. `saveCustomRequest(draft)` inserts the displayed brief under its draft ID and returns the request ID. A unique draft ID makes a retry return the original record. SQLite holds submitted briefs. The browser carries the active conversation and its pending question.
 
 ### Data, setup and checks
 
-- **`data/catalog/activities.json`** contains the 139 prepared game records with stable IDs, instructions and source evidence. **`data/knowledge/sections.json`** contains the prepared guidance and policy sections with IDs, provenance and version status.
+- **`data/catalog/activities.json`** contains the 361 prepared game records with stable IDs and instructions. **`data/catalog/sources/`** holds archived catalog source PDFs. **`data/knowledge/guides/`** contains the Markdown guidance files listed in `data/knowledge/sources.json`.
 - **`tests/conversation.test.ts`** replays a turn that leaves clarification open, a reply that resolves it while correcting another detail, and a repeated custom submission. Use local data and a stubbed model response.
 - **`package.json`** defines the development, build and check commands. **`package-lock.json`** pins dependencies. **`tsconfig.json`** sets the TypeScript project options. **`.env.example`** lists the model key and local settings. **`.gitignore`** keeps keys, generated files and the local SQLite database out of Git. **`README.md`** gives the setup and run commands, including the local mode.
 
@@ -86,7 +117,7 @@ README.md
 
 ## Demo conversations
 
-**A room requirement and a change in group size.** A teacher writes, “I have twelve eight-year-olds in a classroom, ten minutes of play time and no equipment. What can we play?” The code finds **Four Corners** and asks, “Can the children use four distinct corners of the room?” If the teacher asks how the game works, show the rules and keep the question pending. When they say, “Yes, and four more children have joined us,” send the known request and pending question with the new message. The LLM interprets the answer and updates the count to **16**. The code keeps the other details and recommends Four Corners with its rules and source. The catalog lists ages **6–10**, **5–60 players** and **5–10 minutes**. [Catalog record](../data/catalog/activities.json)
+**A room requirement and a change in group size.** A teacher writes, “I have twelve eight-year-olds in a classroom, ten minutes of play time and no equipment. What can we play?” The code finds **Four Corners** and asks, “Can the children use four distinct corners of the room?” If the teacher asks how the game works, show the rules and keep the question pending. When they say, “Yes, and four more children have joined us,” send the known request and pending question with the new message. The LLM interprets the answer and updates the count to **16**. The code keeps the other details and recommends Four Corners with its rules. The catalog lists ages **6–10**, **5–60 players** and **5–10 minutes**. [Catalog record](../data/catalog/activities.json)
 
 **Several fixed limits and a custom request.** A facilitator writes, “I have twenty three-year-olds in a small classroom for seven minutes. There’s no equipment and everyone needs to stay seated.” The code finds no documented game that meets the stated limits. The chat explains the gap and offers a custom request. If the facilitator adds, “Seven minutes is fixed, but we have a second adult,” keep the time limit and add the new detail to the brief. On **Send custom request**, save the brief and return its ID.
 
