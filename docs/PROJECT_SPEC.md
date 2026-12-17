@@ -6,7 +6,7 @@ FunLab helps adults find a screen-free game for children. Describe the group in 
 
 The starter ships a Hebrew and English chat. It sends `{ message, locale }` to `POST /api/chat`. The route validates the request and calls `handleTurn()`, which returns a demo `{ answer }`. The page displays the reply and keeps the visible transcript. Each request sends the latest message and language.
 
-The starter follows the Lev-Boots exercise pattern of a working UI and a placeholder chat service. One Next.js application runs the page and both HTTP routes. Guidance retrieval runs from the command line. Chat interpretation, MCP, catalog tools, and storage are exercise TODOs, and the custom-request route returns `501`. [Lev-Boots exercise](https://github.com/JonaCodes/rag-lev-boots-project/blob/main/README.md)
+The starter follows the Lev-Boots exercise pattern of a working UI and a placeholder chat service. One Next.js application runs the page and both HTTP routes. Guidance retrieval runs from the command line, and an internal MCP client calls the three catalog tools in the same process. Chat interpretation and storage are exercise TODOs, and the custom-request route returns `501`. [Lev-Boots exercise](https://github.com/JonaCodes/rag-lev-boots-project/blob/main/README.md)
 
 ## Data
 
@@ -78,7 +78,9 @@ src/
       embeddings.ts
       index.ts
     mcp/index.ts
-    tools/index.ts
+    tools/
+      catalog-schema.ts
+      index.ts
 data/
   catalog/activities.json
   catalog/sources/
@@ -108,8 +110,8 @@ README.md
 
 ### Catalog tools, guidance and storage
 
-- **`src/server/tools/`** will read the local catalog and implement candidate search, constraint checks, and documented game details.
-- **`src/server/mcp/`** will expose the three read-only catalog operations to FunLab through an internal MCP client.
+- **`src/server/tools/`** reads `data/catalog/activities.json`. `search_activities` matches an optional name and all supplied tags, returning up to 10 summaries by default and at most 20. `check_activity_constraints` takes a game ID and known group constraints, then gives a reason for each supported, conflicting, or unknown condition. It also surfaces documented venue requirements that still need confirmation. `get_activity_details` returns the documented record by ID.
+- **`src/server/mcp/`** connects FunLab's client and three read-only tools through an in-memory MCP transport. Zod validates the tool input and output. An empty search returns an empty list, a missing ID returns `not_found`, and an unavailable catalog returns a tool error. The target conversation will use `withCatalogClient()` to search, check candidates, and fetch details for selected games.
 - **`src/server/rag/`** verifies the guide manifest, preserves Markdown heading paths and pairs table cells with their column labels. It keeps CDC tips under their original age headings. The index stores one 768-dimensional Gemini embedding per passage and reuses embeddings when the text is unchanged. `findGuidance(query)` returns up to three passages by cosine similarity, with their source IDs and line numbers. The future chat can cite those passages and add a game card when the catalog checks support a match.
 - **Custom requests.** A future `saveCustomRequest(draft)` will insert the approved brief into SQLite and return its request ID. A unique draft ID makes a retry return the original record. The browser carries the active conversation and its pending question.
 

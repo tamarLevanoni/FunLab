@@ -15,9 +15,15 @@ Open [FunLab on localhost](http://localhost:3000) and send a message. The app ru
 
 `src/ui/Chat.tsx` sends `POST /api/chat`. The route validates the input with Zod and calls `handleTurn()` in `src/server/conversation.ts`. That function is the entry point for implementing the chat behavior.
 
-The server has TODOs for chat interpretation, the MCP adapter, and the catalog tools. The placeholder at `POST /api/custom-requests` returns `501` until submission is implemented.
+The chat still returns its demo reply. The catalog MCP client runs inside FunLab, and the guidance retriever runs from the command line. The placeholder at `POST /api/custom-requests` returns `501` until submission is implemented.
 
 Run `npm run typecheck` and `npm run build` to check the starter. See the [project specification](docs/PROJECT_SPEC.md) for the intended behavior.
+
+## Use the catalog from server code
+
+Use `withCatalogClient()` in `src/server/mcp/index.ts`. It connects a client and server in the same process and reads the local activity snapshot without credentials.
+
+Call `search_activities` with `{ "name": "Four Corners" }`, then use the returned ID with `get_activity_details`. Call `check_activity_constraints` with the same ID and known group details. For example, `venueConditions: { "four identifiable corners": true }` records a confirmed room requirement.
 
 ## Try guidance retrieval
 
