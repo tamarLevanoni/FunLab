@@ -6,3 +6,4 @@ next-env.d.ts
 !.env.example
 *.sqlite*
 .DS_Store
+data/knowledge/.rag-index*.json*

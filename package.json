@@ -9,17 +9,27 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "rag:index": "tsx scripts/rag.ts index",
+    "rag:search": "tsx scripts/rag.ts search"
   },
   "dependencies": {
+    "@google/genai": "2.32.0",
+    "mdast-util-to-string": "4.0.0",
     "next": "16.5.2",
     "react": "19.3.1",
     "react-dom": "19.3.1",
+    "remark-gfm": "4.0.1",
+    "remark-parse": "11.0.0",
+    "unified": "11.0.5",
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@next/env": "16.5.2",
+    "@types/mdast": "4.0.4",
     "@types/node": "24.19.5",
     "@types/react": "19.3.4",
+    "tsx": "4.21.0",
     "typescript": "5.9.3"
   }
 }

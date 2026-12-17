@@ -6,7 +6,7 @@ FunLab helps adults find a screen-free game for children. Describe the group in 
 
 The starter ships a Hebrew and English chat. It sends `{ message, locale }` to `POST /api/chat`. The route validates the request and calls `handleTurn()`, which returns a demo `{ answer }`. The page displays the reply and keeps the visible transcript. Each request sends the latest message and language.
 
-The starter follows the Lev-Boots exercise pattern of a working UI and a placeholder chat service. One Next.js application runs the page and both HTTP routes. The model, RAG, MCP, catalog tools, and storage are exercise TODOs. The custom-request route returns `501`. [Lev-Boots exercise](https://github.com/JonaCodes/rag-lev-boots-project/blob/main/README.md)
+The starter follows the Lev-Boots exercise pattern of a working UI and a placeholder chat service. One Next.js application runs the page and both HTTP routes. Guidance retrieval runs from the command line. Chat interpretation, MCP, catalog tools, and storage are exercise TODOs, and the custom-request route returns `501`. [Lev-Boots exercise](https://github.com/JonaCodes/rag-lev-boots-project/blob/main/README.md)
 
 ## Data
 
@@ -73,7 +73,10 @@ src/
   server/
     conversation.ts
     llm.ts
-    rag/index.ts
+    rag/
+      chunking.ts
+      embeddings.ts
+      index.ts
     mcp/index.ts
     tools/index.ts
 data/
@@ -81,6 +84,7 @@ data/
   catalog/sources/
   knowledge/sources.json
   knowledge/guides/
+scripts/rag.ts
 package.json
 package-lock.json
 next.config.ts
@@ -106,7 +110,7 @@ README.md
 
 - **`src/server/tools/`** will read the local catalog and implement candidate search, constraint checks, and documented game details.
 - **`src/server/mcp/`** will expose the three read-only catalog operations to FunLab through an internal MCP client.
-- **`src/server/rag/`** will retrieve professional guidance from the Markdown guides listed in the source manifest.
+- **`src/server/rag/`** verifies the guide manifest, preserves Markdown heading paths and pairs table cells with their column labels. It keeps CDC tips under their original age headings. The index stores one 768-dimensional Gemini embedding per passage and reuses embeddings when the text is unchanged. `findGuidance(query)` returns up to three passages by cosine similarity, with their source IDs and line numbers. The future chat can cite those passages and add a game card when the catalog checks support a match.
 - **Custom requests.** A future `saveCustomRequest(draft)` will insert the approved brief into SQLite and return its request ID. A unique draft ID makes a retry return the original record. The browser carries the active conversation and its pending question.
 
 ### Data, setup and checks

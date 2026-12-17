@@ -15,6 +15,17 @@ Open [FunLab on localhost](http://localhost:3000) and send a message. The app ru
 
 `src/ui/Chat.tsx` sends `POST /api/chat`. The route validates the input with Zod and calls `handleTurn()` in `src/server/conversation.ts`. That function is the entry point for implementing the chat behavior.
 
-The server has TODOs for the model, the RAG service, the MCP adapter, and the catalog tools. The placeholder at `POST /api/custom-requests` returns `501` until submission is implemented.
+The server has TODOs for chat interpretation, the MCP adapter, and the catalog tools. The placeholder at `POST /api/custom-requests` returns `501` until submission is implemented.
 
 Run `npm run typecheck` and `npm run build` to check the starter. See the [project specification](docs/PROJECT_SPEC.md) for the intended behavior.
+
+## Try guidance retrieval
+
+Set `GEMINI_API_KEY` in `.env.local` to index and search the professional guides from the command line.
+
+```sh
+npm run rag:index -- playworks-skill-guide
+npm run rag:search -- "What signal should I teach children to start and stop a game?" playworks-skill-guide
+```
+
+The search prints up to three passages with guide titles, section IDs, and source lines. Omit the guide ID from both commands to index and search all five guides. Generated indexes stay in `data/knowledge/` on your machine. The chat continues to return its demo reply.
