@@ -1,8 +1,36 @@
 # FunLab
 
-FunLab helps you find screen-free games for a group. Set it up once, then start Temporal, the FunLab Worker, and the chat in three terminals.
+FunLab helps you find screen-free games for a group. Docker Compose starts the chat, the FunLab Worker, and its Temporal server together.
 
-## First-time setup
+## Run with Docker Desktop
+
+Open Docker Desktop. In the FunLab folder, create or open `.env.local` and set `GOOGLE_GENERATIVE_AI_API_KEY` to your Gemini key. Then run this from the same folder. The first build can take a few minutes.
+
+```sh
+docker compose up --build -d --wait
+```
+
+Open [FunLab](http://localhost:3000) for the chat and [Temporal Workflows](http://localhost:8234/namespaces/default/workflows) to see its conversations. The Compose project is named `funlab-chat`. It runs its own Temporal server with a separate history volume and publishes its Web UI on port `8234` so you can keep another Temporal setup on the default port `8233`.
+
+To enable professional guidance, build the index once from the FunLab folder. The generated index is shared with the Worker and stays on disk. Rebuild it after changing a guide. Game-only chat works before this setup.
+
+```sh
+docker compose run --rm --no-deps worker npm run rag:index
+```
+
+### Stop or check Docker
+
+```sh
+docker compose down
+```
+
+This stops the three FunLab containers and keeps their conversation history. To diagnose `chat_unavailable`, run `docker compose ps` and `docker compose logs temporal worker app` from the FunLab folder. The Worker should report `RUNNING`.
+
+## Run in three local terminals
+
+Use this option when you want to run Next.js directly on your machine. Free port `3000` by stopping the Compose stack first.
+
+### First-time setup
 
 From the FunLab folder, install the project's Node.js version and dependencies. The `.nvmrc` file selects Node.js 26.15.1 LTS.
 
@@ -15,8 +43,6 @@ npm ci
 On macOS with Homebrew, run `brew install temporal` if the `temporal` command is missing. The project was verified with [Temporal CLI 1.11.0](https://github.com/temporalio/cli/releases/tag/v1.11.0), where you can also download it directly.
 
 Create or open `.env.local` in the FunLab folder and set `GOOGLE_GENERATIVE_AI_API_KEY` to your Gemini key. Keep that file local.
-
-## Start FunLab
 
 Open three terminals in the FunLab folder. Run the commands in order and leave each terminal open.
 
@@ -48,11 +74,11 @@ Open [FunLab](http://localhost:3000) and try an English message such as “I nee
 
 ## Watch a conversation in Temporal
 
-After sending a message, open the [Workflows list](http://localhost:8233/namespaces/default/workflows) in the `default` namespace. Open the new `conversationWorkflow` and look at its event history for the `buildTurnReply` Update and the Activities it ran. The Workflow ID is the chat's `conversationId`.
+After sending a message, open the Workflows list in the `default` namespace for [Docker](http://localhost:8234/namespaces/default/workflows) or [manual mode](http://localhost:8233/namespaces/default/workflows). Open the new `conversationWorkflow` and look at its event history for the `buildTurnReply` Update and the Activities it ran. The Workflow ID is the chat's `conversationId`.
 
-`Running` is normal between messages. Each tab starts its own conversation, and refreshing the page starts a fresh one. An open tab can continue its conversation after a Next.js restart. Keep `.temporal.sqlite` to retain history across Temporal server restarts.
+`Running` is normal between messages. Each tab starts its own conversation, and refreshing the page starts a fresh one. An open tab can continue its conversation after a Next.js restart. In manual mode, `.temporal.sqlite` retains history across Temporal server restarts.
 
-## Stop or troubleshoot
+## Stop or troubleshoot the local terminals
 
 - **Stop.** Press `Ctrl+C` in each terminal, leaving the Temporal server until last. The local database stays on disk.
 - **`chat_unavailable` (HTTP 503).** Check that the Temporal server is listening on `7233` and the Worker shows `RUNNING`. If both are up, check the Worker terminal and confirm that `.env.local` contains your Gemini key.
