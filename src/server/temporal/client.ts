@@ -1,4 +1,4 @@
-import { WithStartWorkflowOperation, WorkflowClient, WorkflowNotFoundError } from '@temporalio/client';
+import { Connection, WithStartWorkflowOperation, WorkflowClient, WorkflowNotFoundError } from '@temporalio/client';
 import {
   buildTurnReplyUpdate,
   conversationTaskQueue,
@@ -7,8 +7,10 @@ import {
 } from './turn-contract';
 import type { conversationWorkflow } from './workflows';
 
-// The SDK opens and reuses its local connection lazily, including after a service restart.
-const workflowClient = new WorkflowClient();
+// Use the Compose address when configured, with the SDK's local default for manual runs.
+const workflowClient = new WorkflowClient({
+  connection: Connection.lazy({ address: process.env.TEMPORAL_ADDRESS }),
+});
 const turnDeadlineMs = 120_000;
 
 type RunTurnOptions = {
