@@ -1,29 +1,18 @@
 'use client';
 
 import { useState, type FormEvent } from 'react';
-import type { ChatRequest, ChatResponse } from '@/shared/contracts';
+import type { ChatRequest, ChatResponse } from '@/shared/chat-api-contract';
 
-const copy = {
-  he: {
-    title: 'איזה משחק מתאים לקבוצה?',
-    label: 'ספרו לנו על הקבוצה',
-    placeholder: 'למשל, 12 ילדים בני 8 בכיתה, ל־10 דקות',
-    send: 'שליחה',
-    sending: 'שולח…',
-    error: 'שליחת ההודעה נכשלה. אפשר לנסות שוב.',
-    conversation: 'שיחה',
-    you: 'הבקשה שלכם',
-  },
-  en: {
-    title: 'What can your group play?',
-    label: 'Tell us about your group',
-    placeholder: 'For example, 12 eight-year-olds in a classroom for 10 minutes',
-    send: 'Send',
-    sending: 'Sending…',
-    error: 'Your message could not be sent. Please try again.',
-    conversation: 'Conversation',
-    you: 'Your request',
-  },
+const labels = {
+  title: 'What can your group play?',
+  label: 'Tell us about your group',
+  placeholder: 'For example, 12 eight-year-olds in a classroom for 10 minutes',
+  send: 'Send',
+  sending: 'Sending…',
+  error: 'Your message could not be sent. Please try again.',
+  expired: 'The previous conversation ended. Tell us about the group to start a new one.',
+  conversation: 'Conversation',
+  you: 'Your request',
 };
 
 type Turn = {
@@ -31,56 +20,64 @@ type Turn = {
   answer: string;
 };
 
+// Keep the transcript and the server-issued identifier for this instance of the chat.
 export default function Chat() {
-  const [locale, setLocale] = useState<ChatRequest['locale']>('he');
   const [message, setMessage] = useState('');
   const [turns, setTurns] = useState<Turn[]>([]);
+  const [conversationId, setConversationId] = useState<string>();
   const [isSending, setIsSending] = useState(false);
-  const [hasError, setHasError] = useState(false);
-  const labels = copy[locale];
-  const otherLocale = locale === 'he' ? 'en' : 'he';
+  const [error, setError] = useState<'send' | 'expired' | null>(null);
 
+  // Send the new message with its conversation ID and handle a lost server session.
   async function sendMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const text = message.trim();
     if (!text || isSending) return;
 
     setIsSending(true);
-    setHasError(false);
+    setError(null);
 
     try {
-      const body: ChatRequest = { message: text, locale };
+      // Include the conversation ID on follow-ups so the server can reuse its saved context.
+      const body: ChatRequest = { message: text, conversationId };
       const response = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
 
+      const reply: ChatResponse & { error?: string } = await response.json();
       if (!response.ok) {
+        if (response.status === 404 && reply?.error === 'conversation_expired') {
+          // Reset the transcript and ID so the next message can start a fresh conversation.
+          setConversationId(undefined);
+          setTurns([]);
+          setMessage('');
+          setError('expired');
+          return;
+        }
         throw new Error(`Chat request failed with status ${response.status}`);
       }
 
-      const reply: ChatResponse = await response.json();
-      if (typeof reply?.answer !== 'string') {
-        throw new Error('Chat response is missing an answer');
+      if (typeof reply?.answer !== 'string' || typeof reply.conversationId !== 'string') {
+        throw new Error('Chat response is missing an answer or a conversation ID');
       }
 
+      // Keep the ID for follow-ups and add the turn to the transcript once the server answers.
+      setConversationId(reply.conversationId);
       setTurns((previous) => [...previous, { message: text, answer: reply.answer }]);
       setMessage('');
     } catch {
-      setHasError(true);
+      setError('send');
     } finally {
       setIsSending(false);
     }
   }
 
   return (
-    <main className="shell" lang={locale} dir={locale === 'he' ? 'rtl' : 'ltr'}>
+    <main className="shell">
       <header className="topbar">
-        <span className="brand" lang="en">FunLab</span>
-        <button className="language" type="button" lang={otherLocale} onClick={() => setLocale(otherLocale)}>
-          {otherLocale === 'en' ? 'English' : 'עברית'}
-        </button>
+        <span className="brand">FunLab</span>
       </header>
 
       <section className="chat" aria-labelledby="chat-title">
@@ -94,7 +91,7 @@ export default function Chat() {
                 <p dir="auto">{question}</p>
               </div>
               <div className="message answer">
-                <span lang="en">FunLab</span>
+                <span>FunLab</span>
                 <p dir="auto">{answer}</p>
               </div>
             </div>
@@ -118,7 +115,7 @@ export default function Chat() {
               {isSending ? labels.sending : labels.send}
             </button>
           </div>
-          {hasError && <p className="error" role="alert">{labels.error}</p>}
+          {error && <p className="error" role="alert">{error === 'expired' ? labels.expired : labels.error}</p>}
         </form>
       </section>
     </main>

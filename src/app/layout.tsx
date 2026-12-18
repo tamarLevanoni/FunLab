@@ -7,9 +7,10 @@ export const metadata: Metadata = {
   description: 'Find screen-free games for your group.',
 };
 
+// Set the document language and direction for the English interface.
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="he" dir="rtl">
+    <html lang="en" dir="ltr">
       <body>{children}</body>
     </html>
   );

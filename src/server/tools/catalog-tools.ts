@@ -129,6 +129,7 @@ export function checkActivityConstraints(
   }
   if (environment !== undefined) checks.push({ field: 'environment', ...checkEnvironment(activity.environments, environment) });
 
+  // Check every documented venue requirement, including those the group still needs to confirm.
   const documentedConditions = new Set(activity.constraints ?? []);
   for (const condition of documentedConditions) {
     checks.push(checkVenueCondition(condition, Object.hasOwn(venueConditions, condition) ? venueConditions[condition] : undefined));
@@ -142,6 +143,7 @@ export function checkActivityConstraints(
     checks.push({ field: 'accessibilityNeed', condition, status: 'unknown', reason: 'The catalog has no structured evidence for this access need.' });
   }
 
+  // Any conflict rules out a match. Confirmation requires at least one check and support for all of them.
   const status = checks.some((check) => check.status === 'conflicting') ? 'conflicting'
     : checks.length && checks.every((check) => check.status === 'supported') ? 'supported' : 'unknown';
   return { activityId, status, checks };

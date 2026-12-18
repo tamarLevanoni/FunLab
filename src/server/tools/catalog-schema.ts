@@ -9,6 +9,7 @@ const numberRange = z.strictObject({
   max: z.number().nonnegative().nullable(),
 });
 
+// Catalog records use null for undocumented facts. An empty list can represent a confirmed absence.
 export const activitySchema = z.strictObject({
   id: label,
   name: label,
@@ -39,6 +40,7 @@ export const detailsOutput = z.strictObject({
   activity: activitySchema.nullable(),
 });
 
+// Omitted constraint fields mean the group has not provided that information.
 const constraints = z.strictObject({
   ageYears: z.number().nonnegative().optional().describe('Known age in years.'),
   grade: grade.optional().describe('Known school grade. Use catalog labels such as Pre-K and K.'),
@@ -53,6 +55,7 @@ const constraints = z.strictObject({
 
 export const checkInput = detailsInput.extend({ constraints });
 
+// Keep missing evidence distinct from an explicit mismatch so callers can ask for clarification.
 const checkStatus = z.enum(['supported', 'conflicting', 'unknown']);
 const checkSchema = z.strictObject({
   field: z.enum([

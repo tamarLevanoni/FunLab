@@ -44,7 +44,6 @@ button:not(:disabled) {
 .topbar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   padding-block: 1rem;
   border-block-end: 1px solid var(--line);
 }
@@ -54,15 +53,6 @@ button:not(:disabled) {
   font-size: 1.4rem;
   font-weight: 800;
   letter-spacing: -0.04em;
-}
-
-.language {
-  min-height: 44px;
-  padding-inline: 0.9rem;
-  border: 1px solid var(--line);
-  border-radius: 0.6rem;
-  background: var(--surface);
-  color: var(--ink);
 }
 
 .chat {
@@ -105,6 +95,7 @@ h1 {
 
 .message p {
   margin: 0.25rem 0 0;
+  white-space: pre-wrap;
 }
 
 .question {

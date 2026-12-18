@@ -48,6 +48,7 @@ export function embeddingText(passage: Passage): string {
 // Turn source nodes into intact paragraphs, list items, or labeled table rows.
 function readBlocks(node: RootContent, source: string): Block[] {
   if (node.type === 'table') {
+    // Repeat column headings on each row so the passage makes sense on its own.
     const [header, ...rows] = node.children;
     const columns = header.children.map((cell) => toString(cell));
     return rows.map((row) => ({
@@ -108,6 +109,7 @@ function chunkGuide(guide: Source, source: string): Passage[] {
     const section = headingPath.at(-1) ?? '';
     const cdcTips = /^How to Help Your |tips and activities continued$/i.test(section);
     if (!sectionBlocks.length || !section) return;
+    // Use the CDC activity tips for retrieval and skip publication notes across all guides.
     if (guide.id === 'cdc-milestone-moments' && !cdcTips) return;
     if (headingPath.some((heading) => /^(Attribution and reproduction|Publication notice)$/i.test(heading))) return;
 
@@ -117,6 +119,7 @@ function chunkGuide(guide: Source, source: string): Passage[] {
     const prefix = `${guide.id}#${slug}${occurrence > 1 ? `~${occurrence}` : ''}`;
     const headingWords = countWords(`${guide.title} ${headingPath.join(' > ')}`);
 
+    // Count the guide title and headings within the embedding word budget.
     const groups = groupBlocks(sectionBlocks, maxPassageWords - headingWords);
     groups.forEach((group, index) => {
       passages.push({

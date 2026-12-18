@@ -1,8 +1,9 @@
 import { loadEnvConfig } from '@next/env';
-import { buildGuidanceIndex, findGuidance } from '../src/server/rag';
+import { buildGuidanceIndex, findGuidance } from '../src/server/rag/guidance-index';
 
 // Run indexing and search separately so the passages can be inspected without the chat UI.
 async function main() {
+  // Load the project's local environment before requesting embeddings from the CLI.
   loadEnvConfig(process.cwd(), true);
   const [command, first, second] = process.argv.slice(2);
 

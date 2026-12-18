@@ -8,8 +8,8 @@ export async function embedTexts(
   contents: string[],
   taskType: 'RETRIEVAL_DOCUMENT' | 'RETRIEVAL_QUERY',
 ): Promise<number[][]> {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) throw new Error('Set GEMINI_API_KEY before running guidance retrieval.');
+  const apiKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+  if (!apiKey) throw new Error('Set GOOGLE_GENERATIVE_AI_API_KEY before running guidance retrieval.');
 
   const gemini = new GoogleGenAI({ apiKey });
   const response = await gemini.models.embedContent({
@@ -22,6 +22,7 @@ export async function embedTexts(
     throw new Error('Gemini did not return one embedding for each input.');
   }
 
+  // Unit-length vectors let retrieval use a dot product for cosine similarity.
   return response.embeddings.map(({ values }) => {
     if (values?.length !== embeddingDimensions || !values.every(Number.isFinite)) {
       throw new Error('Gemini returned an invalid embedding vector.');

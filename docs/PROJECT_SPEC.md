@@ -1,12 +1,12 @@
 # FunLab project specification
 
-FunLab helps adults find a screen-free game for children. Describe the group in Hebrew or English to get up to three games with short instructions, or request a custom activity.
+FunLab helps adults find a screen-free game for children. Use the English chat to describe the group and get up to three games with short instructions, or request a custom activity.
 
-## Runnable starter
+## Runnable chat
 
-The starter ships a Hebrew and English chat. It sends `{ message, locale }` to `POST /api/chat`. The route validates the request and calls `handleTurn()`, which returns a demo `{ answer }`. The page displays the reply and keeps the visible transcript. Each request sends the latest message and language.
+The chat sends `{ message, conversationId? }` to `POST /api/chat`. The route validates the request and calls `handleTurn()`, which returns `{ conversationId, answer }`. The page keeps the visible transcript and the conversation ID.
 
-The starter follows the Lev-Boots exercise pattern of a working UI and a placeholder chat service. One Next.js application runs the page and both HTTP routes. Guidance retrieval runs from the command line, and an internal MCP client calls the three catalog tools in the same process. Chat interpretation and storage are exercise TODOs, and the custom-request route returns `501`. [Lev-Boots exercise](https://github.com/JonaCodes/rag-lev-boots-project/blob/main/README.md)
+One Next.js application runs the page, the conversation agent, and the internal MCP client. The server creates a random ID on the first turn and keeps each conversation's state in a `Map` keyed by that ID. Refreshing the page starts a new conversation. A server restart clears the map, and a request with an expired ID returns `404` with `conversation_expired`. Custom-request submission remains a separate step and returns `501`.
 
 ## Data
 
@@ -44,14 +44,18 @@ Name the guide when using professional guidance to explain an adaptation.
 ## Chat conversation
 
 1. **Start with what the user gave.** Show game ideas even from a short request. Label unconfirmed details and ask one question if the answer changes what the group can play.
-2. **Save the question and wait.** Keep the known request details, question text and exact field or condition in the current browser page. Return the question and finish the HTTP request.
-3. **Resume on the next message.** Send the reply with the saved details and question. Apply the answer, merge explicit additions or corrections, and look for games again. Clear the question once answered or no longer relevant. An ambiguous or unrelated reply leaves it pending.
-4. **Submit a custom request.** Draft a brief from the known details. On **Send custom request**, save it and return an ID. Retrying the same submission returns the same ID.
+2. **Save the question and wait.** Store the known request details, question text and exact field or condition on the server under the conversation ID. Return the question and finish the HTTP request.
+3. **Resume on the next message.** Send the reply with the conversation ID. The agent loads the stored state, applies the answer, merges explicit additions or corrections, and looks for games again. An unrelated reply or a question about the rules can leave the clarification pending.
+4. **Future custom requests.** Draft a brief from the known details. On **Send custom request**, save it and return an ID. Retrying the same submission returns the same ID.
 
 ## Code and LLM responsibilities
 
-- **LLM.** Receives the latest message, known details, the pending question and any recent turns needed for context. Returns intent, explicit updates and wording for the reply or custom brief.
-- **Code.** Owns the chat state, checks the model's response shape and decides whether the question is resolved. Reads catalog facts through MCP, checks stated must-haves before showing a match, and presents the game. Saves custom requests and returns their IDs.
+The interface, fixed labels, clarification questions, and fallback messages are in English. Gemini is instructed to write greetings and composed advice in the language of the latest user message. Catalog instructions and quoted guide passages are displayed as written in the source.
+
+- **Interpretation.** One Gemini generation receives the latest message, known group details, pending question and recently shown games. It returns explicit updates, an optional answer to the pending question, a `catalogAction` and an optional `guidanceQuery`. The catalog action and guidance query are independent, so a turn can request both.
+- **Tool execution.** Code owns the chat state and validates the interpretation. Game requests follow the fixed MCP search, fit check, and detail sequence. Rules requests read the game record directly. A guidance query invokes RAG and adds an embedding call. MCP and RAG run in parallel when both are requested.
+- **Composition.** When a turn has both game results and retrieved passages, a second Gemini call receives the question, games with their fit results, and passages as JSON data. As in Lev-Boots, a separate `systemInstruction` tells the model how to use retrieved evidence. The model selects game IDs and can write a tip citing one supplied passage. The code checks the selected IDs, renders the catalog facts and guide title, and controls any pending question. If composition fails, the catalog reply is still available. [Lev-Boots RAG service](https://github.com/tamarLevanoni/rag-lev-boots-project/blob/main/server/services/ragService.ts#L53)
+- **Turn budget.** Catalog turns use one generation. Advice-only turns use one generation and one embedding call and quote a guide passage. A turn with both game results and guidance uses two generations and one embedding call.
 
 ## File layout
 
@@ -69,18 +73,25 @@ src/
   ui/
     Chat.tsx
   shared/
-    contracts.ts
+    chat-api-contract.ts
   server/
-    conversation.ts
-    llm.ts
+    agent/
+      compose-guided-reply.ts
+      conversation-state.ts
+      funlab-agent.ts
+      format-answer.ts
+      interpret-message.ts
+    services/
+      catalog-service.ts
+      gemini-service.ts
     rag/
       chunking.ts
       embeddings.ts
-      index.ts
-    mcp/index.ts
+      guidance-index.ts
+    mcp/catalog-mcp.ts
     tools/
       catalog-schema.ts
-      index.ts
+      catalog-tools.ts
 data/
   catalog/activities.json
   catalog/sources/
@@ -89,46 +100,52 @@ data/
 scripts/rag.ts
 package.json
 package-lock.json
+.nvmrc
 next.config.ts
 tsconfig.json
 .gitignore
 README.md
 ```
 
-### Target page and HTTP routes
+### Page and HTTP routes
 
-- **`src/app/layout.tsx`** defines the shared page shell. **`src/app/page.tsx`** mounts `Chat`, which owns the language selection.
-- **`src/ui/Chat.tsx`** renders messages, game cards, one open question and the custom request brief. `sendMessage(text)` sends the current chat state with the new message, then stores the returned state. `submitCustomRequest(draft)` sends the displayed brief and shows the returned ID. The UI holds the state in the open page and prevents overlapping submissions.
-- **`src/app/api/chat/route.ts`** exposes `POST /api/chat`. `POST()` reads the incoming request, calls `handleTurn()` and returns its response. A clarification is a normal response that completes this HTTP request.
-- **`src/app/api/custom-requests/route.ts`** exposes `POST /api/custom-requests`. `POST()` reads the draft ID and brief, calls `saveCustomRequest()` and returns the saved request ID.
+- **`src/app/layout.tsx`** sets the page's English language and left-to-right direction. **`src/app/page.tsx`** mounts `Chat`.
+- **`src/ui/Chat.tsx`** renders the transcript and sends each message with the stored conversation ID. The UI prevents overlapping submissions and resets an expired conversation.
+- **`src/app/api/chat/route.ts`** validates `POST /api/chat` and delegates to `handleTurn()`. It returns an answer and ID, `404` for an expired ID, or `409` when a turn is already underway for the same ID.
+- **`src/app/api/custom-requests/route.ts`** reserves the separate endpoint for approved drafts.
 
-### Target shared data and turn handling
+### Shared HTTP contract and conversation agent
 
-- **`src/shared/contracts.ts`** defines the shapes shared across the browser and server. `ActivityRequest` holds the known group, goal and limits. `PendingQuestion` stores the exact question and the field or venue condition it refers to. `ChatState` holds the request, one pending question, recent turns and shown game IDs. `TurnInput` adds the latest message and language. `TurnResult` returns the updated state plus game cards, a question, a custom brief or an explanation. `CustomDraft` carries a stable draft ID and the brief. Keep HTTP schemas here and infer their input types from Zod. Keep the model's `Interpretation` schema with the model integration.
-- **`src/server/conversation.ts`** owns the turn. `handleTurn(input)` calls `interpretMessage()`, applies the result, calls the catalog when needed and builds `TurnResult`. `applyReply(state, interpretation)` merges explicit updates and applies a short answer to the specific pending question. It preserves unresolved questions when a reply is ambiguous or asks for an explanation. `chooseReply(state, intent, candidates)` chooses up to three games, a question that can affect the choice, or a short explanation of the limiting constraint. `createCustomDraft(request, wording)` prepares a brief with a stable ID for the separate submission route.
-- **`src/server/llm.ts`** holds the prompt and provider call. `interpretMessage({ message, locale, request, pendingQuestion, recentTurns })` sends the message, the known details and the exact question when present. Include recent turns when the message refers back to them. Return `intent`, `updates`, an optional `answer` about the pending question and short `wording`. A malformed response produces a retry message and preserves the saved request. The local demo can use a stub with the same input and output.
+- **`src/shared/chat-api-contract.ts`** defines the chat HTTP request and response shared by the browser and route.
+- **`src/server/agent/conversation-state.ts`** defines the group facts, pending questions, and shown games stored on the server.
+- **`src/server/agent/funlab-agent.ts`** holds the single `FunLabAgent` and its map of group facts, pending questions, and shown games. The agent commits state after a successful turn and preserves the earlier state when interpretation or catalog lookup fails.
+- **`src/server/agent/interpret-message.ts`** holds the interpretation instructions and output schema for classifying the request and applying explicit updates.
+- **`src/server/agent/compose-guided-reply.ts`** holds the composition instructions and output schema for selecting games and citing guidance on combined turns.
+- **`src/server/agent/format-answer.ts`** formats documented rules, matching and provisional games, and attributed guide excerpts or composed advice for the chat transcript.
 
-### Catalog tools, guidance and storage
+### Services, MCP tools, and retrieval
 
-- **`src/server/tools/`** reads `data/catalog/activities.json`. `search_activities` matches an optional name and all supplied tags, returning up to 10 summaries by default and at most 20. `check_activity_constraints` takes a game ID and known group constraints, then gives a reason for each supported, conflicting, or unknown condition. It also surfaces documented venue requirements that still need confirmation. `get_activity_details` returns the documented record by ID.
-- **`src/server/mcp/`** connects FunLab's client and three read-only tools through an in-memory MCP transport. Zod validates the tool input and output. An empty search returns an empty list, a missing ID returns `not_found`, and an unavailable catalog returns a tool error. The target conversation will use `withCatalogClient()` to search, check candidates, and fetch details for selected games.
-- **`src/server/rag/`** verifies the guide manifest, preserves Markdown heading paths and pairs table cells with their column labels. It keeps CDC tips under their original age headings. The index stores one 768-dimensional Gemini embedding per passage and reuses embeddings when the text is unchanged. `findGuidance(query)` returns up to three passages by cosine similarity, with their source IDs and line numbers. The future chat can cite those passages and add a game card when the catalog checks support a match.
-- **Custom requests.** A future `saveCustomRequest(draft)` will insert the approved brief into SQLite and return its request ID. A unique draft ID makes a retry return the original record. The browser carries the active conversation and its pending question.
+- **`src/server/services/gemini-service.ts`** uses Vercel AI SDK's Google provider to send instructions and data to Gemini 3.5 Flash-Lite. `Output.object()` validates the result using the caller's Zod schema. Each call permits one generation attempt and uses `GOOGLE_GENERATIVE_AI_API_KEY`.
+- **`src/server/services/catalog-service.ts`** runs the fixed MCP tool calls and pairs up to three full game records with their fit results.
+- **`src/server/mcp/catalog-mcp.ts`** connects FunLab's client and three read-only tools through an in-memory MCP transport. Zod validates the tool input and output. An empty search returns an empty list, a missing ID returns `not_found`, and an unavailable catalog returns a tool error.
+- **`src/server/tools/catalog-tools.ts`** reads `data/catalog/activities.json`. `search_activities` matches an optional name and all supplied tags, returning up to 10 summaries by default and at most 20. `check_activity_constraints` takes a game ID and known group constraints, then gives a reason for each supported, conflicting, or unknown condition. It also surfaces documented venue requirements that still need confirmation. `get_activity_details` returns the documented record by ID.
+- **`src/server/rag/chunking.ts`** verifies the guide manifest, preserves Markdown heading paths and pairs table cells with their column labels. It keeps CDC tips under their original age headings. **`src/server/rag/guidance-index.ts`** stores one 768-dimensional Gemini embedding per passage and retrieves up to three passages by cosine similarity. **`src/server/rag/embeddings.ts`** uses the Google Gen AI SDK with the same environment key.
+- **Custom requests.** A future `saveCustomRequest(draft)` will insert the approved brief into SQLite and return its request ID. A unique draft ID will make a retry return the original record.
 
 ### Data, setup and checks
 
 - **`data/catalog/activities.json`** contains the 361 prepared game records with stable IDs and instructions. **`data/catalog/sources/`** holds archived catalog source PDFs. **`data/knowledge/guides/`** contains the Markdown guidance files listed in `data/knowledge/sources.json`.
-- **Starter check.** Send a message in the browser and confirm that the reply came from `POST /api/chat`. For the target app, exercise a clarification that stays open, a reply that resolves it while correcting another detail, and a repeated custom submission.
-- **`package.json`** defines the development, build and check commands. **`package-lock.json`** pins dependencies. **`tsconfig.json`** sets the TypeScript project options. **`.gitignore`** keeps keys, generated files and the local SQLite database out of Git. **`README.md`** gives the starter setup and run commands.
+- **Conversation check.** Interleave two English conversations and check that each retains its own group details and venue confirmation. Check the generation budget in game-only, advice-only, and combined turns. Verify that a composed tip cites a retrieved passage and keeps the game fit result unchanged.
+- **`.nvmrc`** selects Node.js 26.15.1. **`package.json`** defines the development, build, and check commands, and **`package-lock.json`** pins dependencies. **`.gitignore`** keeps keys, generated files, and the local SQLite database out of Git. **`README.md`** gives the setup and run commands.
 
 ### What happens while the chat waits
 
-`handleTurn()` returns the question together with the known request and its target. `Chat.tsx` displays the question, stores the returned state and waits for the next message. The next `sendMessage()` includes that state. For a reply like “Yes, and there are sixteen now,” the LLM interprets both the answer and the count. `applyReply()` attaches “yes” to the stored condition, updates the count, clears the question and hands the updated request back to the catalog lookup.
+`handleTurn()` stores the known request and exact question target in the agent. The browser includes the same ID in the next request. For “Yes, and there are sixteen now,” the model interprets the confirmation and the count. The agent attaches the confirmation to the stored condition, updates the count, clears the question, and checks the catalog again.
 
 ## Target demo conversations
 
-**A room requirement and a change in group size.** A teacher writes, “I have twelve eight-year-olds in a classroom, ten minutes of play time and no equipment. What can we play?” The code finds **Four Corners** and asks, “Can the children use four distinct corners of the room?” If the teacher asks how the game works, show the rules and keep the question pending. When they say, “Yes, and four more children have joined us,” send the known request and pending question with the new message. The LLM interprets the answer and updates the count to **16**. The code keeps the other details and recommends Four Corners with its rules. The catalog lists ages **6–10**, **5–60 players** and **5–10 minutes**. [Catalog record](../data/catalog/activities.json)
+**A room requirement and a change in group size.** A teacher asks whether twelve eight-year-olds can play **Four Corners** in a classroom in ten minutes with no equipment. The agent asks about the four identifiable corners. A question about the rules keeps the venue question pending. When the teacher says, “Yes, and four more children have joined us,” the browser sends the message and conversation ID. The agent updates the count to **16** and verifies the fit. The catalog lists ages **6–10**, **5–60 players** and **5–10 minutes**. [Catalog record](../data/catalog/activities.json)
 
 **Several fixed limits and a custom request.** A facilitator writes, “I have twenty three-year-olds in a small classroom for seven minutes. There’s no equipment and everyone needs to stay seated.” The code finds no documented game that meets the stated limits. The chat explains the gap and offers a custom request. If the facilitator adds, “Seven minutes is fixed, but we have a second adult,” keep the time limit and add the new detail to the brief. On **Send custom request**, save the brief and return its ID.
 
-The target demo uses the prepared local data and a credential-free mode. Run the current starter using the [README](../README.md).
+The interactive demo uses the prepared local data and a Gemini key. [Run FunLab](../README.md)

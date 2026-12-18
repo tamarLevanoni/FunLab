@@ -2,7 +2,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import { checkActivityConstraints, getActivityDetails, loadCatalog, searchActivities } from '../tools';
+import { checkActivityConstraints, getActivityDetails, loadCatalog, searchActivities } from '../tools/catalog-tools';
 import { checkInput, checkOutput, detailsInput, detailsOutput, searchInput, searchOutput } from '../tools/catalog-schema';
 
 const annotations = { readOnlyHint: true, openWorldHint: false };
@@ -15,6 +15,7 @@ function toolResult(data: Record<string, unknown>): CallToolResult {
 // Register the read-only catalog tools for FunLab's internal client.
 function createCatalogServer(): McpServer {
   const server = new McpServer({ name: 'funlab-catalog', version: '0.1.0' });
+  // Cache the read promise so parallel tool calls share the same validated catalog.
   let catalog: ReturnType<typeof loadCatalog> | undefined;
 
   // Share the validated catalog within this server and allow a reload after a failed read.
@@ -69,6 +70,7 @@ function createCatalogServer(): McpServer {
 export async function withCatalogClient<T>(run: (client: Client) => Promise<T>): Promise<T> {
   const server = createCatalogServer();
   const client = new Client({ name: 'funlab', version: '0.1.0' });
+  // Keep MCP traffic in memory so the tools need no public HTTP endpoint.
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
 
   try {

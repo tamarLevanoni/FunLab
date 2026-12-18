@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { embeddingText, knowledgeDirectory, loadGuidePassages, passageSchema } from './chunking';
 import { embedTexts, embeddingDimensions, embeddingModel } from './embeddings';
 
+// Require the current embedding model and dimensions so saved vectors can be compared with new queries.
 const indexSchema = z.object({
   model: z.literal(embeddingModel),
   dimensions: z.literal(embeddingDimensions),
@@ -46,6 +47,7 @@ export async function buildGuidanceIndex(guideId?: string) {
     const hash = createHash('sha256').update(text).digest('hex');
     return { passage, text, hash };
   });
+  // Embed each distinct missing text once, even when multiple passages use it.
   const pending = [...new Map(inputs.map(({ hash, text }) => [hash, text])).entries()]
     .filter(([hash]) => !vectors.has(hash));
 
@@ -81,6 +83,7 @@ export async function findGuidance(query: string, guideId?: string) {
   const index = await readIndex(indexPath(guideId));
   if (!index) throw new Error('Build the matching guidance index with npm run rag:index first.');
 
+  // Embed just the search query at runtime because passage vectors are stored in the index.
   const [embedding] = await embedTexts([text], 'RETRIEVAL_QUERY');
   return index.entries.map(({ passage, vector }) => ({
     ...passage,
