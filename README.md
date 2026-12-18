@@ -2,7 +2,7 @@
 
 Run FunLab locally to find screen-free games for a group through an English chat interface.
 
-Use Node.js 26.15.1 LTS and [Temporal CLI 1.10.2](https://github.com/temporalio/cli/releases/tag/v1.10.2). Set `GOOGLE_GENERATIVE_AI_API_KEY` in `.env.local`. The `.nvmrc` file selects the project's Node.js version with `nvm use`.
+Use Node.js 26.15.1 LTS and [Temporal CLI 1.11.0](https://github.com/temporalio/cli/releases/tag/v1.11.0). Set `GOOGLE_GENERATIVE_AI_API_KEY` in `.env.local`. The `.nvmrc` file selects the project's Node.js version with `nvm use`.
 
 ```sh
 npm ci
