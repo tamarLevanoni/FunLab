@@ -1,33 +1,64 @@
 # FunLab
 
-Run FunLab locally to find screen-free games for a group through an English chat interface.
+FunLab helps you find screen-free games for a group. Set it up once, then start Temporal, the FunLab Worker, and the chat in three terminals.
 
-Use Node.js 26.15.1 LTS and [Temporal CLI 1.11.0](https://github.com/temporalio/cli/releases/tag/v1.11.0). Set `GOOGLE_GENERATIVE_AI_API_KEY` in `.env.local`. The `.nvmrc` file selects the project's Node.js version with `nvm use`.
+## First-time setup
+
+From the FunLab folder, install the project's Node.js version and dependencies. The `.nvmrc` file selects Node.js 26.15.1 LTS.
 
 ```sh
+nvm install
+nvm use
 npm ci
-npm run rag:index
 ```
 
-The index is required for professional guidance. Game-only requests can run before you build it.
+On macOS with Homebrew, run `brew install temporal` if the `temporal` command is missing. The project was verified with [Temporal CLI 1.11.0](https://github.com/temporalio/cli/releases/tag/v1.11.0), where you can also download it directly.
 
-Start the Temporal server, Worker, and Next.js app in three terminals from the project root.
+Create or open `.env.local` in the FunLab folder and set `GOOGLE_GENERATIVE_AI_API_KEY` to your Gemini key. Keep that file local.
+
+## Start FunLab
+
+Open three terminals in the FunLab folder. Run the commands in order and leave each terminal open.
+
+### Terminal 1 · Temporal server
 
 ```sh
 temporal server start-dev --db-filename .temporal.sqlite
 ```
 
+Wait for `Temporal Server: localhost:7233`. This process stores conversations in `.temporal.sqlite` and serves the [Temporal UI](http://localhost:8233).
+
+### Terminal 2 · FunLab Worker
+
 ```sh
+nvm use
 npm run temporal:worker
 ```
 
+Wait for the Worker state to reach `RUNNING`. The Worker processes chat turns through Gemini, the game catalog, and the guidance index.
+
+### Terminal 3 · Next.js chat
+
 ```sh
+nvm use
 npm run dev
 ```
 
-Open [FunLab on localhost](http://localhost:3000). Each tab starts its own conversation. Refreshing the page starts a new conversation. An open tab can continue its conversation after a Next.js restart once Next.js is back up. The Temporal server stores the conversation history in `.temporal.sqlite`. You can inspect it in the [Temporal UI](http://localhost:8233).
+Open [FunLab](http://localhost:3000) and try an English message such as “I need a game for 12 eight-year-olds in a classroom for ten minutes. We have no equipment.”
 
-## Where to start
+## Watch a conversation in Temporal
+
+After sending a message, open the [Workflows list](http://localhost:8233/namespaces/default/workflows) in the `default` namespace. Open the new `conversationWorkflow` and look at its event history for the `buildTurnReply` Update and the Activities it ran. The Workflow ID is the chat's `conversationId`.
+
+`Running` is normal between messages. Each tab starts its own conversation, and refreshing the page starts a fresh one. An open tab can continue its conversation after a Next.js restart. Keep `.temporal.sqlite` to retain history across Temporal server restarts.
+
+## Stop or troubleshoot
+
+- **Stop.** Press `Ctrl+C` in each terminal, leaving the Temporal server until last. The local database stays on disk.
+- **`chat_unavailable` (HTTP 503).** Check that the Temporal server is listening on `7233` and the Worker shows `RUNNING`. If both are up, check the Worker terminal and confirm that `.env.local` contains your Gemini key.
+- **Professional guidance is unavailable.** Run `nvm use` and then `npm run rag:index` from the FunLab folder to build the full guidance index. Game-only requests can run before you build it.
+
+## Find the code
 
 `src/ui/Chat.tsx` posts the latest message and the conversation ID, when available. `src/app/api/chat/route.ts` validates the request and passes it to `handleTurn()` in `src/server/agent/funlab-agent.ts`. The Temporal client starts a Workflow on the first message and sends each turn as a `buildTurnReply` Update. Next.js waits for the result.
 
@@ -45,13 +76,13 @@ Use `withCatalogClient()` in `src/server/mcp/catalog-mcp.ts`. It connects a clie
 
 Call `search_activities` with `{ "name": "Four Corners" }`, then use the returned ID with `get_activity_details`. Call `check_activity_constraints` with the same ID and known group details. For example, `venueConditions: { "four identifiable corners": true }` records a confirmed room requirement.
 
-## Try guidance retrieval
+## Inspect guidance retrieval
 
-Set `GOOGLE_GENERATIVE_AI_API_KEY` in `.env.local` to index and search the professional guides from the command line.
+Use the same Gemini key to index and search a single guide from a terminal. The full index used by the chat is built separately with `npm run rag:index`.
 
 ```sh
 npm run rag:index -- playworks-skill-guide
 npm run rag:search -- "What signal should I teach children to start and stop a game?" playworks-skill-guide
 ```
 
-The search prints up to three passages with guide titles, section IDs, and source lines. Run `npm run rag:index` to build the full index used by the chat. Advice-only turns quote a guide passage. A combined game and advice turn can use the same passages for a composed and attributed tip.
+The search prints up to three passages with guide titles, section IDs, and source lines. Advice-only turns quote a guide passage. A combined game and advice turn can use the same passages for a composed and attributed tip.
