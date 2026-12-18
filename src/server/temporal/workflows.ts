@@ -1,0 +1,186 @@
+import {
+  allHandlersFinished, ApplicationFailure, condition, defineUpdate, proxyActivities, setHandler, TemporalFailure,
+} from '@temporalio/workflow';
+import type { ChatState, PendingQuestion } from '../agent/conversation-state';
+import { answerText, formatGameIdeas, formatGameRules, formatGuidance } from '../agent/format-answer';
+import type { TurnInterpretation } from '../agent/interpret-message';
+import type { Passage } from '../rag/chunking';
+import type { CatalogGame } from '../services/catalog-service';
+import type * as activities from './activities';
+import { buildTurnReplyUpdate, type TurnResult } from './turn-contract';
+
+const { interpretMessage, lookupCatalog, retrieveGuidance, composeGuidedReply } =
+  proxyActivities<typeof activities>({
+    // Include queue time and keep each external step to a single attempt.
+    scheduleToCloseTimeout: '30 seconds',
+    retry: { maximumAttempts: 1 },
+  });
+
+const replyUpdate = defineUpdate<TurnResult, [message: string]>(buildTurnReplyUpdate);
+
+// Apply explicit updates and attach a yes or no to the exact pending venue requirement.
+function applyInterpretation(state: ChatState, { updates, pendingAnswer }: TurnInterpretation): ChatState {
+  const request = { ...state.request, ...updates };
+  let pendingQuestion = state.pendingQuestion;
+
+  // A venue confirmation only applies at the location where it was given.
+  if (updates.environment !== undefined && updates.environment !== state.request.environment) {
+    request.venueConditions = undefined;
+    if (pendingQuestion?.field === 'venueCondition') pendingQuestion = undefined;
+  }
+  if (updates.name !== undefined && updates.name !== state.request.name && pendingQuestion?.field === 'venueCondition') {
+    pendingQuestion = undefined;
+  }
+
+  if (pendingQuestion?.field === 'venueCondition' && pendingAnswer !== undefined) {
+    const { activityId, condition } = pendingQuestion;
+    request.venueConditions = {
+      ...request.venueConditions,
+      [activityId]: { ...request.venueConditions?.[activityId], [condition]: pendingAnswer },
+    };
+    pendingQuestion = undefined;
+  }
+  if (pendingQuestion?.field === 'participantCount' && updates.participantCount !== undefined) {
+    pendingQuestion = undefined;
+  }
+
+  return { ...state, request, pendingQuestion };
+}
+
+// Present the selected games and keep the clarification tied to one displayed game.
+function replyWithGames(state: ChatState, games: CatalogGame[], guidance?: string) {
+  const confirmed = games.some(({ fit }) => fit?.status === 'supported');
+  const shownGames = games.map(({ activity: { id, name } }) => ({ id, name }));
+  let pendingQuestion: PendingQuestion | undefined;
+
+  // Ask about a documented venue condition first, then ask for group size if it is still unknown.
+  if (!confirmed) {
+    for (const { activity, fit } of games) {
+      const condition = fit?.checks.find((check) => check.field === 'venueCondition' && check.status === 'unknown')?.condition;
+      if (condition) {
+        pendingQuestion = {
+          field: 'venueCondition',
+          activityId: activity.id,
+          condition,
+          text: `${answerText.venueQuestion} ${condition}`,
+        };
+        break;
+      }
+    }
+    if (!pendingQuestion && state.request.participantCount === undefined) {
+      pendingQuestion = { field: 'participantCount', text: answerText.countQuestion };
+    }
+  }
+
+  return {
+    answer: [formatGameIdeas(games.map(({ activity }) => activity), confirmed), guidance, pendingQuestion?.text]
+      .filter(Boolean).join('\n\n'),
+    state: { ...state, pendingQuestion, shownGames },
+  };
+}
+
+// Use the catalog records and passage IDs that were actually supplied to the composer.
+function applyGuidedReply(
+  reply: Awaited<ReturnType<typeof composeGuidedReply>>,
+  games: CatalogGame[],
+  passages: Passage[],
+) {
+  if (new Set(reply.gameIds).size !== reply.gameIds.length) {
+    throw new Error('The reply selected a game more than once.');
+  }
+  const selected = reply.gameIds.map((id) => {
+    const game = games.find(({ activity }) => activity.id === id);
+    if (!game) throw new Error('The reply selected a game that was not supplied.');
+    return game;
+  });
+
+  let guidance: string = answerText.insufficientGuidance;
+  if (reply.advice) {
+    const { passageId, text } = reply.advice;
+    const passage = passages.find(({ id }) => id === passageId);
+    if (!passage) throw new Error('The reply cited a passage that was not retrieved.');
+    guidance = formatGuidance(passage, text);
+  }
+
+  return { games: selected, guidance };
+}
+
+// Interpret the message, apply its changes, and build the reply from the required sources.
+async function buildTurnReply(message: string, previous: ChatState = { request: {}, shownGames: [] }) {
+  const interpretation = await interpretMessage({ message, ...previous });
+  const { catalogAction, guidanceQuery } = interpretation;
+  // Use the updated facts for the current search before advancing the saved state.
+  const state = applyInterpretation(previous, interpretation);
+
+  if (catalogAction === 'none' && !guidanceQuery) {
+    return { answer: interpretation.reply ?? answerText.greeting, state };
+  }
+
+  // Wait for both parallel lookups before releasing the turn, even if the catalog fails.
+  const [catalog, retrieval] = await Promise.allSettled([
+    catalogAction === 'none' ? [] : lookupCatalog(catalogAction, state),
+    guidanceQuery ? retrieveGuidance(guidanceQuery) : [],
+  ]);
+  if (catalog.status === 'rejected') throw catalog.reason;
+
+  const games = catalog.value;
+  const passages = retrieval.status === 'fulfilled' ? retrieval.value : [];
+  let guidance = guidanceQuery
+    ? (passages[0] ? formatGuidance(passages[0]) : answerText.unavailableGuidance)
+    : undefined;
+
+  if (catalogAction === 'none') {
+    return { answer: guidance ?? answerText.unavailableGuidance, state };
+  }
+
+  let selectedGames = games;
+  // Make a second Gemini call only when both sources returned results.
+  if (guidanceQuery && games.length && passages.length) {
+    try {
+      const reply = await composeGuidedReply({
+        message, request: state.request, catalogAction, guidanceQuery, games, passages,
+      });
+      const composed = applyGuidedReply(reply, games, passages);
+      selectedGames = composed.games;
+      guidance = composed.guidance;
+    } catch {
+      guidance = answerText.unavailableGuidance;
+    }
+  }
+
+  if (catalogAction === 'recommend') return replyWithGames(state, selectedGames, guidance);
+
+  const game = selectedGames[0]?.activity;
+  return {
+    answer: [game ? formatGameRules(game) : answerText.whichGame, guidance].filter(Boolean).join('\n\n'),
+    state: game ? { ...state, shownGames: [{ id: game.id, name: game.name }] } : state,
+  };
+}
+
+// Keep one conversation's state in its Workflow and answer one Update at a time.
+export async function conversationWorkflow(): Promise<void> {
+  let state: ChatState | undefined;
+  let activeTurn = false;
+  let firstTurnFailed = false;
+
+  // Reject overlapping turns and save only a fully built reply's state.
+  setHandler(replyUpdate, async (message) => {
+    if (activeTurn || firstTurnFailed) return { status: 'busy' };
+
+    activeTurn = true;
+    try {
+      const next = await buildTurnReply(message, state);
+      state = next.state;
+      return { status: 'answered', answer: next.answer };
+    } catch (error) {
+      firstTurnFailed = state === undefined;
+      // Fail the Update so the HTTP request receives an error without retrying the Workflow Task.
+      throw error instanceof TemporalFailure ? error : ApplicationFailure.fromError(error);
+    } finally {
+      activeTurn = false;
+    }
+  });
+
+  // A failed first turn never returns a conversation ID, so close it after sending its error.
+  await condition(() => firstTurnFailed && allHandlersFinished());
+}
