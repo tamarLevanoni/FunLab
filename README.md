@@ -2,22 +2,40 @@
 
 Run FunLab locally to find screen-free games for a group through an English chat interface.
 
-Use Node.js 26.15.1 or later and set `GOOGLE_GENERATIVE_AI_API_KEY` in `.env.local`. The `.nvmrc` file selects the project's Node.js version with `nvm use`.
+Use Node.js 26.15.1 LTS and [Temporal CLI 1.10.2](https://github.com/temporalio/cli/releases/tag/v1.10.2). Set `GOOGLE_GENERATIVE_AI_API_KEY` in `.env.local`. The `.nvmrc` file selects the project's Node.js version with `nvm use`.
 
 ```sh
 npm ci
+npm run rag:index
+```
+
+The index is required for professional guidance. Game-only requests can run before you build it.
+
+Start the Temporal server, Worker, and Next.js app in three terminals from the project root.
+
+```sh
+temporal server start-dev --db-filename .temporal.sqlite
+```
+
+```sh
+npm run temporal:worker
+```
+
+```sh
 npm run dev
 ```
 
-Open [FunLab on localhost](http://localhost:3000) and send a message. Each tab starts its own conversation. Refreshing the page starts a new conversation, and restarting the server clears the saved state.
+Open [FunLab on localhost](http://localhost:3000). Each tab starts its own conversation. Refreshing the page starts a new conversation. An open tab can continue its conversation after a Next.js restart once Next.js is back up. The Temporal server stores the conversation history in `.temporal.sqlite`. You can inspect it in the [Temporal UI](http://localhost:8233).
 
 ## Where to start
 
-`src/ui/Chat.tsx` posts the latest message and the conversation ID, when available. `src/app/api/chat/route.ts` validates the request and passes it to `handleTurn()` in `src/server/agent/funlab-agent.ts`. The agent loads that conversation's state and calls Gemini once to interpret the message. When a turn needs both a game and advice, the agent runs MCP and RAG in parallel and then sends the game results and passages to a second Gemini call with its own instructions.
+`src/ui/Chat.tsx` posts the latest message and the conversation ID, when available. `src/app/api/chat/route.ts` validates the request and passes it to `handleTurn()` in `src/server/agent/funlab-agent.ts`. The Temporal client starts a Workflow on the first message and sends each turn as a `buildTurnReply` Update. Next.js waits for the result.
+
+The Worker runs the Workflow in `src/server/temporal/workflows.ts` and the Activities in `src/server/temporal/activities.ts`. The Workflow applies the changes extracted by Gemini before searching. When the turn needs both games and professional advice, it runs MCP and RAG in parallel. A second generation runs only if it has at least one game and one guide passage.
 
 `src/server/agent/interpret-message.ts` and `src/server/agent/compose-guided-reply.ts` each define their prompt and output schema. `src/server/services/gemini-service.ts` calls Gemini directly through the Vercel AI SDK's Google provider. `src/server/services/catalog-service.ts` calls the three MCP tools, and `src/server/agent/format-answer.ts` presents their results and attributes guidance to its guide.
 
-The catalog MCP client runs inside FunLab. The placeholder at `POST /api/custom-requests` returns `501` until submission is implemented.
+The catalog MCP client runs inside the Worker. The placeholder at `POST /api/custom-requests` returns `501` until submission is implemented.
 
 Run `npm run typecheck` and `npm run build` to check the app. [Project specification](docs/PROJECT_SPEC.md)
 
