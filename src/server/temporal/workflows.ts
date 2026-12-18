@@ -2,7 +2,7 @@ import {
   allHandlersFinished, ApplicationFailure, condition, defineUpdate, proxyActivities, setHandler, TemporalFailure,
 } from '@temporalio/workflow';
 import type { ChatState, PendingQuestion } from '../agent/conversation-state';
-import { answerText, formatGameIdeas, formatGameRules, formatGuidance } from '../agent/format-answer';
+import { answerText, formatGameIdeas, formatGameRules } from '../agent/format-answer';
 import type { TurnInterpretation } from '../agent/interpret-message';
 import type { Passage } from '../rag/chunking';
 import type { CatalogGame } from '../services/catalog-service';
@@ -47,13 +47,13 @@ function applyInterpretation(state: ChatState, { updates, pendingAnswer }: TurnI
 }
 
 // Present the selected games and keep the clarification tied to one displayed game.
-function replyWithGames(state: ChatState, games: CatalogGame[], guidance?: string) {
+function replyWithGames(state: ChatState, games: CatalogGame[], guidance: string | undefined, legacyResult: boolean) {
   const confirmed = games.some(({ fit }) => fit?.status === 'supported');
   const shownGames = games.map(({ activity: { id, name } }) => ({ id, name }));
   let pendingQuestion: PendingQuestion | undefined;
 
-  // Ask about a documented venue condition first, then ask for group size if it is still unknown.
-  if (!confirmed) {
+  // Replay older Activity results using the clarification rules that produced their saved state.
+  if (!confirmed && legacyResult) {
     for (const { activity, fit } of games) {
       const condition = fit?.checks.find((check) => check.field === 'venueCondition' && check.status === 'unknown')?.condition;
       if (condition) {
@@ -72,7 +72,7 @@ function replyWithGames(state: ChatState, games: CatalogGame[], guidance?: strin
   }
 
   return {
-    answer: [formatGameIdeas(games.map(({ activity }) => activity), confirmed), guidance, pendingQuestion?.text]
+    answer: [formatGameIdeas(games, confirmed), guidance, pendingQuestion?.text]
       .filter(Boolean).join('\n\n'),
     state: { ...state, pendingQuestion, shownGames },
   };
@@ -98,7 +98,7 @@ function applyGuidedReply(
     const { passageId, text } = reply.advice;
     const passage = passages.find(({ id }) => id === passageId);
     if (!passage) throw new Error('The reply cited a passage that was not retrieved.');
-    guidance = formatGuidance(passage, text);
+    guidance = text;
   }
 
   return { games: selected, guidance };
@@ -122,10 +122,16 @@ async function buildTurnReply(message: string, previous: ChatState = { request: 
   ]);
   if (catalog.status === 'rejected') throw catalog.reason;
 
-  const games = catalog.value;
+  // Earlier Workflow histories and the rules Activity store the original array shape.
+  const catalogResult = catalog.value;
+  const games = Array.isArray(catalogResult) ? catalogResult : catalogResult.games;
   const passages = retrieval.status === 'fulfilled' ? retrieval.value : [];
   const [firstPassage] = passages;
-  const passageGuidance = firstPassage ? formatGuidance(firstPassage) : answerText.unavailableGuidance;
+  const passageGuidance = firstPassage?.recommendation
+    ? firstPassage.recommendation
+    : retrieval.status === 'rejected' || firstPassage
+      ? answerText.unavailableGuidance
+      : answerText.insufficientGuidance;
 
   if (catalogAction === 'none') {
     return { answer: passageGuidance, state };
@@ -133,21 +139,30 @@ async function buildTurnReply(message: string, previous: ChatState = { request: 
 
   let guidance = guidanceQuery ? passageGuidance : undefined;
   let selectedGames = games;
-  // Make a second Gemini call only when both sources returned results.
+  // Compose a combined reply only when both sources returned results.
   if (guidanceQuery && games.length && passages.length) {
     try {
       const reply = await composeGuidedReply({
         message, request: state.request, catalogAction, guidanceQuery, games, passages,
       });
       const composed = applyGuidedReply(reply, games, passages);
-      selectedGames = composed.games;
+      selectedGames = Array.isArray(catalogResult) ? composed.games : games;
       guidance = composed.guidance;
     } catch {
       guidance = answerText.unavailableGuidance;
     }
   }
 
-  if (catalogAction === 'recommend') return replyWithGames(state, selectedGames, guidance);
+  if (catalogAction === 'recommend') {
+    const question = Array.isArray(catalogResult) ? undefined : catalogResult.question;
+    if (question) {
+      return {
+        answer: [guidance, question.text].filter(Boolean).join('\n\n'),
+        state: { ...state, pendingQuestion: question, shownGames: [] },
+      };
+    }
+    return replyWithGames(state, selectedGames, guidance, Array.isArray(catalogResult));
+  }
 
   const game = selectedGames[0]?.activity;
   return {

@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { z } from 'zod';
 import { activitySchema, grades, type Activity, type Check, type Grade } from './catalog-schema';
-import type { checkInput, checkOutput, detailsOutput, searchInput, searchOutput } from './catalog-schema';
+import type { candidateInput, candidateOutput, checkInput, checkOutput, detailsOutput, searchInput, searchOutput } from './catalog-schema';
 
 type Fit = Pick<Check, 'status' | 'reason'>;
 type Bound = number | Grade;
@@ -26,16 +26,18 @@ export function searchActivities(
 ): z.infer<typeof searchOutput> {
   const query = name?.toLowerCase() ?? '';
   const requestedTags = tags.map((tag) => tag.toLowerCase());
-  const candidates = catalog.filter((activity) => {
-    const activityTags = activity.tags.map((tag) => tag.toLowerCase());
-    return activity.name.toLowerCase().includes(query) && requestedTags.every((tag) => activityTags.includes(tag));
-  });
+  const candidates = catalog.filter((activity) => matchesSearch(activity, query, requestedTags));
   // Rank an exact name match before partial matches, then order by name and ID.
   candidates.sort((left, right) => (
     Number(right.name.toLowerCase() === query) - Number(left.name.toLowerCase() === query)
     || left.name.localeCompare(right.name, 'en') || left.id.localeCompare(right.id, 'en')
   ));
   return { activities: candidates.slice(0, limit).map(({ id, name, tags }) => ({ id, name, tags })) };
+}
+
+function matchesSearch(activity: Activity, name: string, tags: string[]) {
+  return activity.name.toLowerCase().includes(name)
+    && tags.every((tag) => activity.tags.some((activityTag) => activityTag.toLowerCase() === tag));
 }
 
 // Resolve a stable ID to its full record, preserving undocumented fields as null.
@@ -111,7 +113,10 @@ export function checkActivityConstraints(
 ): z.infer<typeof checkOutput> {
   const { activity } = getActivityDetails(catalog, activityId);
   if (!activity) return { activityId, status: 'not_found', checks: [] };
+  return evaluateActivityConstraints(activity, constraints);
+}
 
+function evaluateActivityConstraints(activity: Activity, constraints: z.infer<typeof checkInput>['constraints']): z.infer<typeof checkOutput> {
   const { ageYears, grade, participantCount, availableMinutes, availableMaterials, environment,
     venueConditions = {}, accessibilityNeeds = [] } = constraints;
   const checks: Check[] = [];
@@ -146,5 +151,62 @@ export function checkActivityConstraints(
   // Any conflict rules out a match. Confirmation requires at least one check and support for all of them.
   const status = checks.some((check) => check.status === 'conflicting') ? 'conflicting'
     : checks.length && checks.every((check) => check.status === 'supported') ? 'supported' : 'unknown';
-  return { activityId, status, checks };
+  return { activityId: activity.id, status, checks };
+}
+
+const preferenceLabels: Record<string, string> = {
+  ageYears: 'the preferred age',
+  grade: 'the preferred grade',
+  participantCount: 'the preferred group size',
+  availableMinutes: 'the preferred duration',
+  availableMaterials: 'the equipment preference',
+  environment: 'the preferred setting',
+  accessibilityNeed: 'the accessibility preference',
+};
+
+// Check the full catalog before narrowing the list. Ask about a game only if the group can resolve its outstanding checks.
+export function findActivityCandidates(
+  catalog: Activity[],
+  { name, tags = [], constraints, preferredFields = [], venueConditions }: z.infer<typeof candidateInput>,
+): z.infer<typeof candidateOutput> {
+  const preferred = new Set<string>(preferredFields.map((field) => field === 'accessibilityNeeds' ? 'accessibilityNeed' : field));
+  const requestedName = name?.toLowerCase() ?? '';
+  const requestedTags = tags.map((tag) => tag.toLowerCase());
+  const exactName = requestedName && catalog.some((activity) => activity.name.toLowerCase() === requestedName);
+  const candidates: z.infer<typeof candidateOutput>['candidates'] = [];
+  for (const activity of catalog) {
+    if (exactName && activity.name.toLowerCase() !== requestedName) continue;
+    if (!matchesSearch(activity, requestedName, requestedTags)) continue;
+    const { checks } = evaluateActivityConstraints(activity, {
+      ...constraints,
+      venueConditions: venueConditions?.[activity.id],
+    });
+    const required = checks.filter((check) => !preferred.has(check.field));
+    if (required.some((check) => check.status === 'conflicting')) continue;
+
+    const countRange = activity.participantCount;
+    if (constraints.participantCount === undefined && countRange?.min != null && countRange.max != null) {
+      required.push({ field: 'participantCount', status: 'unknown', reason: 'The game specifies a group size range.' });
+    }
+
+    const unknown = required.filter((check) => check.status === 'unknown');
+    const addressable = unknown.flatMap((check): NonNullable<z.infer<typeof candidateOutput>['candidates'][number]['clarification']>[] => {
+      if (check.field === 'participantCount' && constraints.participantCount === undefined) return [{ field: 'participantCount' }];
+      if (check.field === 'venueCondition' && check.condition && activity.constraints?.includes(check.condition)) {
+        return [{ field: 'venueCondition', condition: check.condition }];
+      }
+      return [];
+    });
+    if (unknown.length !== addressable.length) continue;
+
+    const unmetPreferences = [...new Set(checks.filter((check) => preferred.has(check.field) && check.status !== 'supported')
+      .map((check) => check.condition ?? preferenceLabels[check.field]))];
+    candidates.push({
+      activity,
+      fit: { activityId: activity.id, status: unknown.length ? 'unknown' : 'supported', checks: required },
+      unmetPreferences,
+      clarification: addressable.find(({ field }) => field === 'participantCount') ?? addressable[0],
+    });
+  }
+  return { candidates };
 }

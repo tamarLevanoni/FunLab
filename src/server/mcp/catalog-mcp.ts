@@ -2,8 +2,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import { checkActivityConstraints, getActivityDetails, loadCatalog, searchActivities } from '../tools/catalog-tools';
-import { checkInput, checkOutput, detailsInput, detailsOutput, searchInput, searchOutput } from '../tools/catalog-schema';
+import { checkActivityConstraints, findActivityCandidates, getActivityDetails, loadCatalog, searchActivities } from '../tools/catalog-tools';
+import { candidateInput, candidateOutput, checkInput, checkOutput, detailsInput, detailsOutput, searchInput, searchOutput } from '../tools/catalog-schema';
 
 const annotations = { readOnlyHint: true, openWorldHint: false };
 
@@ -37,6 +37,17 @@ function createCatalogServer(): McpServer {
     },
     // Search the verified catalog using the client's filters.
     async (input) => toolResult(searchActivities(await readCatalog(), input)),
+  );
+
+  server.registerTool(
+    'find_activity_candidates',
+    {
+      description: 'Scan the catalog for games that meet required group constraints or need one decisive confirmation.',
+      inputSchema: candidateInput,
+      outputSchema: candidateOutput,
+      annotations,
+    },
+    async (input) => toolResult(findActivityCandidates(await readCatalog(), input)),
   );
 
   server.registerTool(

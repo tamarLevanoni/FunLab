@@ -88,9 +88,9 @@ After sending a message, open the Workflows list in the `default` namespace for 
 
 `src/ui/Chat.tsx` posts the latest message and the conversation ID, when available. `src/app/api/chat/route.ts` validates the request and passes it to `handleTurn()` in `src/server/agent/funlab-agent.ts`. The Temporal client starts a Workflow on the first message and sends each turn as a `buildTurnReply` Update. Next.js waits for the result.
 
-The Worker runs the Workflow in `src/server/temporal/workflows.ts` and the Activities in `src/server/temporal/activities.ts`. The Workflow applies the changes extracted by Gemini before searching. When the turn needs both games and professional advice, it runs MCP and RAG in parallel. A second generation runs only if it has at least one game and one guide passage.
+The Worker runs the Workflow in `src/server/temporal/workflows.ts` and the Activities in `src/server/temporal/activities.ts`. The Workflow applies the changes extracted by Gemini before searching. When the turn needs both games and professional advice, it runs MCP and RAG in parallel. It composes a combined reply when it has at least one game and one passage that supports the requested advice.
 
-`src/server/agent/interpret-message.ts` and `src/server/agent/compose-guided-reply.ts` each define their prompt and output schema. `src/server/services/gemini-service.ts` calls Gemini directly through the Vercel AI SDK's Google provider. `src/server/services/catalog-service.ts` calls the three MCP tools, and `src/server/agent/format-answer.ts` presents their results and attributes guidance to its guide.
+`src/server/agent/interpret-message.ts` captures group requirements and preferences. The catalog checks the full set of records against required group constraints, then verifies requested goals against the rules and ranks the games by preferences. If no verified game is available, the chat asks one question only when a plausible match depends on a detail the group can confirm. `src/server/services/gemini-service.ts` calls Gemini through the Vercel AI SDK's Google provider.
 
 The catalog MCP client runs inside the Worker. The placeholder at `POST /api/custom-requests` returns `501` until submission is implemented.
 
@@ -111,4 +111,4 @@ npm run rag:index -- playworks-skill-guide
 npm run rag:search -- "What signal should I teach children to start and stop a game?" playworks-skill-guide
 ```
 
-The search prints up to three passages with guide titles, section IDs, and source lines. Advice-only turns quote a guide passage. A combined game and advice turn can use the same passages for a composed and attributed tip.
+The search checks the six closest passages for evidence that answers the question. It prints up to three supporting passages with a verified excerpt, guide title, section ID, and source lines for each. An empty list means the search found no supporting passage. Advice-only turns show the top English recommendation or say the guides could not support an answer. A combined game and advice turn can use the same passages to compose a short tip.

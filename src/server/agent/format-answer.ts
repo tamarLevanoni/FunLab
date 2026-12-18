@@ -1,5 +1,5 @@
-import type { Passage } from '../rag/chunking';
 import type { Activity } from '../tools/catalog-schema';
+import type { CatalogGame } from '../services/catalog-service';
 
 // Use fixed English labels, clarification questions, and fallback messages.
 export const answerText = {
@@ -9,9 +9,8 @@ export const answerText = {
   countQuestion: 'How many children will play?',
   venueQuestion: 'Can the play area meet this requirement?',
   whichGame: 'Which game would you like the rules for?',
-  guidance: 'Guidance from',
   unavailableGuidance: 'Professional guidance is unavailable right now.',
-  insufficientGuidance: 'The retrieved guides do not provide a tip for this situation.',
+  insufficientGuidance: 'I couldn’t find a supported answer in the available guides.',
   greeting: 'Tell me about the group and the kind of game you want to play.',
 };
 
@@ -21,12 +20,10 @@ export function formatGameRules(game: Activity): string {
 }
 
 // Label confirmed matches and provisional ideas before listing the documented rules.
-export function formatGameIdeas(games: Activity[], confirmed: boolean): string {
+export function formatGameIdeas(games: CatalogGame[], confirmed: boolean): string {
   const heading = games.length ? (confirmed ? answerText.matches : answerText.ideas) : answerText.noMatch;
-  return [heading, ...games.map(formatGameRules)].join('\n\n');
-}
-
-// Attribute a verbatim passage or a grounded tip to its guide and heading path.
-export function formatGuidance(passage: Passage, text = passage.text): string {
-  return `${answerText.guidance} ${passage.guideTitle}\n${passage.headingPath.join(' / ')}\n\n${text}`;
+  return [heading, ...games.map(({ activity, unmetPreferences }) => [
+    formatGameRules(activity),
+    unmetPreferences?.length ? `This option may not meet these preferences: ${unmetPreferences.join(', ')}.` : undefined,
+  ].filter(Boolean).join('\n'))].join('\n\n');
 }

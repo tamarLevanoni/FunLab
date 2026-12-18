@@ -7,6 +7,7 @@ export async function generateStructuredOutput<Result>(
   input: object,
   systemInstruction: string,
   schema: z.ZodType<Result>,
+  temperature?: number,
 ): Promise<Result> {
   if (!process.env.GOOGLE_GENERATIVE_AI_API_KEY) {
     throw new Error('Set GOOGLE_GENERATIVE_AI_API_KEY to use the FunLab chat.');
@@ -18,6 +19,7 @@ export async function generateStructuredOutput<Result>(
     instructions: systemInstruction,
     messages: [{ role: 'user', content: JSON.stringify(input) }],
     output: Output.object<Result>({ schema }),
+    temperature,
     maxRetries: 0,
   });
 

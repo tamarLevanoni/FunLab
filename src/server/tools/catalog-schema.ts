@@ -73,6 +73,34 @@ export const checkOutput = z.strictObject({
   checks: z.array(checkSchema),
 });
 
+export const preferenceField = z.enum([
+  'ageYears', 'grade', 'participantCount', 'availableMinutes', 'availableMaterials', 'environment', 'accessibilityNeeds',
+]);
+
+export const gameObjective = z.strictObject({
+  description: label,
+  priority: z.enum(['required', 'preferred']),
+  searchTerms: labels.max(8),
+});
+
+export const candidateInput = searchInput.omit({ limit: true }).extend({
+  constraints: constraints.omit({ venueConditions: true }),
+  preferredFields: z.array(preferenceField).optional(),
+  venueConditions: z.record(label, z.record(label, z.boolean())).optional(),
+});
+
+export const candidateOutput = z.strictObject({
+  candidates: z.array(z.strictObject({
+    activity: activitySchema,
+    fit: checkOutput,
+    unmetPreferences: labels,
+    clarification: z.union([
+      z.strictObject({ field: z.literal('venueCondition'), condition: label }),
+      z.strictObject({ field: z.literal('participantCount') }),
+    ]).optional(),
+  })),
+});
+
 export type Activity = z.infer<typeof activitySchema>;
 export type Grade = (typeof grades)[number];
 export type Check = z.infer<typeof checkSchema>;
