@@ -22,13 +22,12 @@ const replyUpdate = defineUpdate<TurnResult, [message: string]>(buildTurnReplyUp
 function applyInterpretation(state: ChatState, { updates, pendingAnswer }: TurnInterpretation): ChatState {
   const request = { ...state.request, ...updates };
   let pendingQuestion = state.pendingQuestion;
+  const environmentChanged = updates.environment !== undefined && updates.environment !== state.request.environment;
+  const gameChanged = updates.name !== undefined && updates.name !== state.request.name;
 
-  // A venue confirmation only applies at the location where it was given.
-  if (updates.environment !== undefined && updates.environment !== state.request.environment) {
-    request.venueConditions = undefined;
-    if (pendingQuestion?.field === 'venueCondition') pendingQuestion = undefined;
-  }
-  if (updates.name !== undefined && updates.name !== state.request.name && pendingQuestion?.field === 'venueCondition') {
+  // Saved venue answers belong to the location. The pending question also belongs to one game.
+  if (environmentChanged) request.venueConditions = undefined;
+  if (pendingQuestion?.field === 'venueCondition' && (environmentChanged || gameChanged)) {
     pendingQuestion = undefined;
   }
 
@@ -125,14 +124,14 @@ async function buildTurnReply(message: string, previous: ChatState = { request: 
 
   const games = catalog.value;
   const passages = retrieval.status === 'fulfilled' ? retrieval.value : [];
-  let guidance = guidanceQuery
-    ? (passages[0] ? formatGuidance(passages[0]) : answerText.unavailableGuidance)
-    : undefined;
+  const [firstPassage] = passages;
+  const passageGuidance = firstPassage ? formatGuidance(firstPassage) : answerText.unavailableGuidance;
 
   if (catalogAction === 'none') {
-    return { answer: guidance ?? answerText.unavailableGuidance, state };
+    return { answer: passageGuidance, state };
   }
 
+  let guidance = guidanceQuery ? passageGuidance : undefined;
   let selectedGames = games;
   // Make a second Gemini call only when both sources returned results.
   if (guidanceQuery && games.length && passages.length) {
