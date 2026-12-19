@@ -76,7 +76,9 @@ Open [FunLab](http://localhost:3000) and try an English message such as “I nee
 
 After sending a message, open the Workflows list in the `default` namespace for [Docker](http://localhost:8234/namespaces/default/workflows) or [manual mode](http://localhost:8233/namespaces/default/workflows). Open the new `conversationWorkflow` and look at its event history for the `buildTurnReply` Update and the Activities it ran. The Workflow ID is the chat's `conversationId`.
 
-`Running` is normal between messages. Each tab starts its own conversation, and refreshing the page starts a fresh one. An open tab can continue its conversation after a Next.js restart. In manual mode, `.temporal.sqlite` retains history across Temporal server restarts.
+`Running` is normal between messages. Each tab starts its own conversation, and refreshing the page starts a fresh one. An open tab can continue its conversation after a Next.js restart on the same version. In manual mode, `.temporal.sqlite` retains history across Temporal server restarts.
+
+After an incompatible Workflow or Activity change, refresh the chat to start a fresh conversation. [Project compatibility policy](AGENTS.md)
 
 ## Stop or troubleshoot the local terminals
 

@@ -5,7 +5,6 @@ import type { ChatState } from '../agent/conversation-state';
 import { answerText, formatGameIdeas, formatGameRules } from '../agent/format-answer';
 import type { TurnInterpretation } from '../agent/interpret-message';
 import type { Passage } from '../rag/chunking';
-import type { CatalogGame } from '../services/catalog-service';
 import type * as activities from './activities';
 import { buildTurnReplyUpdate, type TurnResult } from './turn-contract';
 
@@ -46,21 +45,11 @@ function applyInterpretation(state: ChatState, { updates, pendingAnswer }: TurnI
   return { ...state, request, pendingQuestion };
 }
 
-// Validate the game and passage references before displaying the advice.
+// Validate the cited passage before displaying the advice.
 function guidanceFromReply(
   reply: Awaited<ReturnType<typeof composeGuidedReply>>,
-  games: CatalogGame[],
   passages: Passage[],
 ) {
-  if (new Set(reply.gameIds).size !== reply.gameIds.length) {
-    throw new Error('The reply selected a game more than once.');
-  }
-  for (const id of reply.gameIds) {
-    if (!games.some(({ activity }) => activity.id === id)) {
-      throw new Error('The reply selected a game that was not supplied.');
-    }
-  }
-
   if (!reply.advice) return answerText.insufficientGuidance;
   const { passageId, text } = reply.advice;
   if (!passages.some(({ id }) => id === passageId)) {
@@ -89,10 +78,10 @@ async function buildTurnReply(message: string, previous: ChatState = { request: 
 
   const passages = retrieval.status === 'fulfilled' ? retrieval.value : [];
   const [firstPassage] = passages;
-  const passageGuidance = firstPassage?.recommendation
-    ? firstPassage.recommendation
-    : retrieval.status === 'rejected' || firstPassage
-      ? answerText.unavailableGuidance
+  const passageGuidance = retrieval.status === 'rejected'
+    ? answerText.unavailableGuidance
+    : firstPassage
+      ? firstPassage.recommendation
       : answerText.insufficientGuidance;
 
   if (catalogAction === 'none') {
@@ -107,7 +96,7 @@ async function buildTurnReply(message: string, previous: ChatState = { request: 
       const reply = await composeGuidedReply({
         message, request: state.request, catalogAction, guidanceQuery, games, passages,
       });
-      guidance = guidanceFromReply(reply, games, passages);
+      guidance = guidanceFromReply(reply, passages);
     } catch {
       guidance = answerText.unavailableGuidance;
     }
