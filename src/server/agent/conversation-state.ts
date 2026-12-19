@@ -1,24 +1,41 @@
+import type { ModelMessage } from 'ai';
 import type { z } from 'zod';
-import type { checkInput, gameObjective, preferenceField } from '../tools/catalog-schema';
+import type { checkInput, preferenceField, userGameObjective } from '../tools/catalog-schema';
 
 // Keep the group's constraints across turns and scope venue answers by activity ID.
 export type ActivityRequest = Omit<z.infer<typeof checkInput>['constraints'], 'venueConditions'> & {
   name?: string | null;
-  objectives?: z.infer<typeof gameObjective>[];
+  objectives?: z.infer<typeof userGameObjective>[];
   preferredFields?: z.infer<typeof preferenceField>[];
   venueConditions?: Record<string, Record<string, boolean>>;
 };
 
-// Remember exactly what was asked so a short reply can be applied to the right field.
-export type PendingQuestion =
-  | { field: 'venueCondition'; activityId: string; condition: string; text: string }
-  | { field: 'participantCount'; text: string };
+export type GameReference = { id: string; name: string };
+export type VenueRequirement = { game: GameReference; condition: string };
 
-export type ShownGame = { id: string; name: string };
+export type ConversationTurn = {
+  user: string;
+  assistant: string;
+  games?: GameReference[];
+  venueQuestion?: VenueRequirement & { venueRevision: number };
+};
 
 export type ChatState = {
   request: ActivityRequest;
-  pendingQuestion?: PendingQuestion;
-  // Remember the games shown so a follow-up can refer to one without repeating its name.
-  shownGames: ShownGame[];
+  venueRevision: number;
+  history: ConversationTurn[];
 };
+
+export type TurnContext = ChatState & { message: string };
+
+export function conversationMessages({ message, request, history, venueRevision }: TurnContext): ModelMessage[] {
+  const messages: ModelMessage[] = [];
+  const catalogReferences = history.flatMap(({ games, venueQuestion }, index) => games || venueQuestion
+    ? [{ turn: index + 1, games, venueQuestion }]
+    : []);
+  for (const { user, assistant } of history) {
+    messages.push({ role: 'user', content: user }, { role: 'assistant', content: assistant });
+  }
+  messages.push({ role: 'user', content: JSON.stringify({ message, request, venueRevision, catalogReferences }) });
+  return messages;
+}

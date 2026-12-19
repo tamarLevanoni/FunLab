@@ -1,0 +1,39 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { loadEnvConfig } from '@next/env';
+import type { ActivityRequest } from '../src/server/agent/conversation-state';
+import { findGameIdeas } from '../src/server/services/catalog-service';
+
+loadEnvConfig(process.cwd(), true);
+
+const request: ActivityRequest = {
+  ageYears: 7,
+  participantCount: 12,
+  environment: 'indoor',
+  availableMinutes: 20,
+  availableMaterials: [],
+  venueConditions: { 'playworks-four-corners': { 'four identifiable corners': true } },
+};
+const guideQuery = 'For children ages 6–8 learning social skills, does the Equitas Play It Fair! guide recommend games in pairs or larger groups?';
+const pairingGame = 'equitas-play-it-fair-reflecting-emotions';
+const fourCorners = 'playworks-four-corners';
+const pairedPlayEvidence = /Play It Fair![\s\S]*(?:in pairs|teams of (?:2|two))/i;
+
+test('a guide recommendation about pairs moves a verified pairing game to the top', async () => {
+  const baseline = await findGameIdeas(request);
+  const grounded = await findGameIdeas(request, guideQuery);
+  assert.equal(baseline.games[0]?.activity.id, fourCorners);
+  const match = grounded.games[0];
+  assert.equal(match?.activity.id, pairingGame, `Ranking: ${grounded.games.map(({ activity }) => activity.name).join(', ')}. Guidance: ${grounded.guidance}`);
+  assert.match(grounded.guidance ?? '', pairedPlayEvidence);
+  assert.ok(match.guideEvidence);
+  assert.match(match.guideEvidence, /partner/i);
+  assert.ok(match.activity.instructions.includes(match.guideEvidence));
+});
+
+test('the same guide recommendation cannot override a required time limit', async () => {
+  const result = await findGameIdeas({ ...request, availableMinutes: 10 }, guideQuery);
+  assert.match(result.guidance ?? '', pairedPlayEvidence);
+  assert.deepEqual(result.games.map(({ activity }) => activity.id), [fourCorners]);
+  assert.equal(result.games[0].guideEvidence, undefined);
+});

@@ -1,14 +1,13 @@
 import {
   allHandlersFinished, ApplicationFailure, condition, defineUpdate, proxyActivities, setHandler, TemporalFailure,
 } from '@temporalio/workflow';
-import type { ChatState } from '../agent/conversation-state';
-import { answerText, formatGameIdeas, formatGameRules } from '../agent/format-answer';
-import type { TurnInterpretation } from '../agent/interpret-message';
-import type { Passage } from '../rag/chunking';
+import type { ChatState, ConversationTurn, TurnContext } from '../agent/conversation-state';
+import { answerText, formatGameIdeas, formatGameRules, formatGuidance } from '../agent/format-answer';
+import type { TurnPlan } from '../agent/interpret-message';
 import type * as activities from './activities';
 import { buildTurnReplyUpdate, type TurnResult } from './turn-contract';
 
-const { interpretMessage, lookupCatalog, retrieveGuidance, composeGuidedReply } =
+const { interpretMessage, lookupCatalog, retrieveGuidance } =
   proxyActivities<typeof activities>({
     // Include queue time and keep each external step to a single attempt.
     scheduleToCloseTimeout: '30 seconds',
@@ -17,119 +16,82 @@ const { interpretMessage, lookupCatalog, retrieveGuidance, composeGuidedReply } 
 
 const replyUpdate = defineUpdate<TurnResult, [message: string]>(buildTurnReplyUpdate);
 
-// Apply explicit updates and attach a yes or no to the exact pending venue requirement.
-function applyInterpretation(state: ChatState, { updates, pendingAnswer }: TurnInterpretation): ChatState {
-  const request = { ...state.request, ...updates };
-  let pendingQuestion = state.pendingQuestion;
-  const environmentChanged = updates.environment !== undefined && updates.environment !== state.request.environment;
-  const gameChanged = updates.name !== undefined && updates.name !== state.request.name;
+function applyFacts(state: ChatState, { updates, venueConfirmations, tools }: TurnPlan) {
+  const { venueChanged, ...facts } = updates;
+  const moved = venueChanged || (facts.environment !== undefined && facts.environment !== state.request.environment);
+  const request = { ...state.request, ...facts };
+  const recommendation = tools.find((tool) => tool.tool === 'recommendGames');
+  if (recommendation) request.objectives = recommendation.objectives;
+  const venueRevision = moved ? state.venueRevision + 1 : state.venueRevision;
+  if (moved) delete request.venueConditions;
 
-  // Saved venue answers belong to the location. The pending question also belongs to one game.
-  if (environmentChanged) request.venueConditions = undefined;
-  if (pendingQuestion?.field === 'venueCondition' && (environmentChanged || gameChanged)) {
-    pendingQuestion = undefined;
+  // A confirmation names a historical turn. Only catalog evidence supplies its game and condition.
+  let venueConditions = request.venueConditions;
+  for (const { questionTurn, met } of venueConfirmations) {
+    const question = state.history[questionTurn - 1]?.venueQuestion;
+    if (!question || question.venueRevision !== venueRevision) {
+      return { ...state, request, venueRevision, invalidConfirmation: true };
+    }
+    const { game, condition } = question;
+    venueConditions = { ...venueConditions, [game.id]: { ...venueConditions?.[game.id], [condition]: met } };
   }
-
-  if (pendingQuestion?.field === 'venueCondition' && pendingAnswer !== undefined) {
-    const { activityId, condition } = pendingQuestion;
-    request.venueConditions = {
-      ...request.venueConditions,
-      [activityId]: { ...request.venueConditions?.[activityId], [condition]: pendingAnswer },
-    };
-    pendingQuestion = undefined;
-  }
-  if (pendingQuestion?.field === 'participantCount' && updates.participantCount !== undefined) {
-    pendingQuestion = undefined;
-  }
-
-  return { ...state, request, pendingQuestion };
+  return { ...state, request: { ...request, venueConditions }, venueRevision, invalidConfirmation: false };
 }
 
-// Validate the cited passage before displaying the advice.
-function guidanceFromReply(
-  reply: Awaited<ReturnType<typeof composeGuidedReply>>,
-  passages: Passage[],
-) {
-  if (!reply.advice) return answerText.insufficientGuidance;
-  const { passageId, text } = reply.advice;
-  if (!passages.some(({ id }) => id === passageId)) {
-    throw new Error('The reply cited a passage that was not retrieved.');
-  }
-  return text;
-}
+async function buildReply(context: TurnContext, plan: TurnPlan): Promise<Omit<ConversationTurn, 'user'>> {
+  if (plan.reply !== undefined) return { assistant: plan.reply };
 
-// Interpret the message, apply its changes, and build the reply from the required sources.
-async function buildTurnReply(message: string, previous: ChatState = { request: {}, shownGames: [] }) {
-  const interpretation = await interpretMessage({ message, ...previous });
-  const { catalogAction, guidanceQuery } = interpretation;
-  // Use the updated facts for the current search before advancing the saved state.
-  const state = applyInterpretation(previous, interpretation);
-
-  if (catalogAction === 'none' && !guidanceQuery) {
-    return { answer: interpretation.reply ?? answerText.greeting, state };
+  const catalogTool = plan.tools.find((request) => request.tool !== 'retrieveGuidance');
+  const guidanceTool = plan.tools.find((request) => request.tool === 'retrieveGuidance');
+  if (catalogTool?.tool === 'getGameRules' && 'activityId' in catalogTool.game) {
+    const { activityId } = catalogTool.game;
+    const seen = context.history.some(({ games, venueQuestion }) =>
+      games?.some(({ id }) => id === activityId) || venueQuestion?.game.id === activityId);
+    if (!seen) return { assistant: answerText.whichGame };
   }
 
-  // Wait for both parallel lookups before releasing the turn, even if the catalog fails.
+  // Wait for both lookups even if one fails so the Update cannot release another turn early.
   const [catalog, retrieval] = await Promise.allSettled([
-    catalogAction === 'none' ? { games: [], question: undefined } : lookupCatalog(catalogAction, state),
-    guidanceQuery ? retrieveGuidance(guidanceQuery) : [],
+    catalogTool && lookupCatalog(catalogTool, context.request),
+    guidanceTool ? retrieveGuidance(guidanceTool.query) : [],
   ]);
   if (catalog.status === 'rejected') throw catalog.reason;
 
-  const passages = retrieval.status === 'fulfilled' ? retrieval.value : [];
-  const [firstPassage] = passages;
-  const passageGuidance = retrieval.status === 'rejected'
+  const passage = retrieval.status === 'fulfilled' ? retrieval.value[0] : undefined;
+  const guidance = retrieval.status === 'rejected'
     ? answerText.unavailableGuidance
-    : firstPassage
-      ? firstPassage.recommendation
-      : answerText.insufficientGuidance;
+    : passage ? formatGuidance(passage) : answerText.insufficientGuidance;
+  if (!catalogTool || !catalog.value) return { assistant: guidance };
 
-  if (catalogAction === 'none') {
-    return { answer: passageGuidance, state };
-  }
-
-  const { games, question } = catalog.value;
-  let guidance = guidanceQuery ? passageGuidance : undefined;
-  // Compose a combined reply only when both sources returned results.
-  if (guidanceQuery && games.length && passages.length) {
-    try {
-      const reply = await composeGuidedReply({
-        message, request: state.request, catalogAction, guidanceQuery, games, passages,
-      });
-      guidance = guidanceFromReply(reply, passages);
-    } catch {
-      guidance = answerText.unavailableGuidance;
-    }
-  }
-
-  if (catalogAction === 'recommend') {
-    if (question) {
-      return {
-        answer: [guidance, question.text].filter(Boolean).join('\n\n'),
-        state: { ...state, pendingQuestion: question, shownGames: [] },
-      };
-    }
-    const shownGames = games.map(({ activity: { id, name } }) => ({ id, name }));
-    return {
-      answer: [formatGameIdeas(games), guidance].filter(Boolean).join('\n\n'),
-      state: { ...state, pendingQuestion: undefined, shownGames },
-    };
-  }
+  const { games, clarification, guidance: rankingGuidance } = catalog.value;
 
   const game = games[0]?.activity;
+  const catalogAnswer = catalogTool.tool === 'recommendGames'
+    ? clarification?.text ?? formatGameIdeas(games)
+    : game ? formatGameRules(game) : answerText.whichGame;
   return {
-    answer: [game ? formatGameRules(game) : answerText.whichGame, guidance].filter(Boolean).join('\n\n'),
-    state: game ? { ...state, shownGames: [{ id: game.id, name: game.name }] } : state,
+    assistant: [...new Set([catalogAnswer, rankingGuidance, guidanceTool && guidance].filter(Boolean))].join('\n\n'),
+    games: games.length ? games.map(({ activity: { id, name } }) => ({ id, name })) : undefined,
+    venueQuestion: clarification?.venue && { ...clarification.venue, venueRevision: context.venueRevision },
   };
 }
 
-// Keep one conversation's state in its Workflow and answer one Update at a time.
+async function buildTurnReply(message: string, previous: ChatState = { request: {}, venueRevision: 0, history: [] }) {
+  const plan = await interpretMessage({ ...previous, message });
+  const { invalidConfirmation, ...state } = applyFacts(previous, plan);
+  const reply = invalidConfirmation ? { assistant: answerText.whichRequirement } : await buildReply({ ...state, message }, plan);
+  return {
+    answer: reply.assistant,
+    state: { ...state, history: [...state.history, { user: message, ...reply }] },
+  };
+}
+
 export async function conversationWorkflow(): Promise<void> {
   let state: ChatState | undefined;
   let activeTurn = false;
   let firstTurnFailed = false;
 
-  // Reject overlapping turns and save only a fully built reply's state.
+  // Save a turn only once the user-facing reply is ready.
   setHandler(replyUpdate, async (message) => {
     if (activeTurn || firstTurnFailed) return { status: 'busy' };
 

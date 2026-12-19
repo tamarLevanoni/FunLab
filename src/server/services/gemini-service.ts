@@ -1,10 +1,10 @@
 import { google } from '@ai-sdk/google';
-import { generateText, Output } from 'ai';
+import { generateText, Output, type ModelMessage } from 'ai';
 import type { z } from 'zod';
 
 // Run one Gemini generation with the caller's instructions and validate its JSON output.
 export async function generateStructuredOutput<Result>(
-  input: object,
+  input: Record<string, unknown> | ModelMessage[],
   systemInstruction: string,
   schema: z.ZodType<Result>,
   temperature?: number,
@@ -17,7 +17,7 @@ export async function generateStructuredOutput<Result>(
   const { output } = await generateText({
     model: google('gemini-3.5-flash-lite'),
     instructions: systemInstruction,
-    messages: [{ role: 'user', content: JSON.stringify(input) }],
+    messages: Array.isArray(input) ? input : [{ role: 'user', content: JSON.stringify(input) }],
     output: Output.object<Result>({ schema }),
     temperature,
     maxRetries: 0,

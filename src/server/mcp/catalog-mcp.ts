@@ -7,6 +7,17 @@ import { candidateInput, candidateOutput, checkInput, checkOutput, detailsInput,
 
 const annotations = { readOnlyHint: true, openWorldHint: false };
 
+let catalog: ReturnType<typeof loadCatalog> | undefined;
+
+// Share the load across MCP sessions in this process and retry after a failed read.
+function readCatalog() {
+  catalog ??= loadCatalog().catch((cause: unknown) => {
+    catalog = undefined;
+    throw new Error('The activity catalog is unavailable.', { cause });
+  });
+  return catalog;
+}
+
 // Return structured data and a text representation for clients that render text.
 function toolResult(data: Record<string, unknown>): CallToolResult {
   return { structuredContent: data, content: [{ type: 'text', text: JSON.stringify(data) }] };
@@ -15,17 +26,6 @@ function toolResult(data: Record<string, unknown>): CallToolResult {
 // Register the read-only catalog tools for FunLab's internal client.
 function createCatalogServer(): McpServer {
   const server = new McpServer({ name: 'funlab-catalog', version: '0.1.0' });
-  // Cache the read promise so parallel tool calls share the same validated catalog.
-  let catalog: ReturnType<typeof loadCatalog> | undefined;
-
-  // Share the validated catalog within this server and allow a reload after a failed read.
-  function readCatalog() {
-    catalog ??= loadCatalog().catch((cause: unknown) => {
-      catalog = undefined;
-      throw new Error('The activity catalog is unavailable.', { cause });
-    });
-    return catalog;
-  }
 
   server.registerTool(
     'search_activities',
@@ -65,13 +65,12 @@ function createCatalogServer(): McpServer {
   server.registerTool(
     'get_activity_details',
     {
-      description: 'Look up a stable game ID for its documented instructions, equipment, ranges, and conditions.',
+      description: 'Look up a game by ID or an exact or unique partial title for its documented details.',
       inputSchema: detailsInput,
       outputSchema: detailsOutput,
       annotations,
     },
-    // Return the documented record for the exact activity ID.
-    async ({ activityId }) => toolResult(getActivityDetails(await readCatalog(), activityId)),
+    async (input) => toolResult(getActivityDetails(await readCatalog(), input)),
   );
 
   return server;

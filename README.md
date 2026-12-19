@@ -90,19 +90,19 @@ After an incompatible Workflow or Activity change, refresh the chat to start a f
 
 `src/ui/Chat.tsx` posts the latest message and the conversation ID, when available. `src/app/api/chat/route.ts` validates the request and passes it to `handleTurn()` in `src/server/agent/funlab-agent.ts`. The Temporal client starts a Workflow on the first message and sends each turn as a `buildTurnReply` Update. Next.js waits for the result.
 
-The Worker runs the Workflow in `src/server/temporal/workflows.ts` and the Activities in `src/server/temporal/activities.ts`. The Workflow applies the changes extracted by Gemini before searching. When the turn needs both games and professional advice, it runs MCP and RAG in parallel. It composes a combined reply when it has at least one game and one passage that supports the requested advice.
+The Worker runs the Workflow in `src/server/temporal/workflows.ts` and the Activities in `src/server/temporal/activities.ts`. Gemini uses the current facts and conversation history to reply directly or request tools. Every recommendation carries the active objectives in the user's words and a guide question when guidance could inform the choice. MCP filtering and guide retrieval run in parallel. Guide terms can introduce up to four eligible games into the 20-candidate review when the user has explicit objectives. Every required objective needs a verified rule quote, which can use different words from the search terms.
 
 `src/server/agent/interpret-message.ts` captures group requirements and preferences. The catalog checks the full set of records against required group constraints, then verifies requested goals against the rules and ranks the games by preferences. If no verified game is available, the chat asks one question only when a plausible match depends on a detail the group can confirm. `src/server/services/gemini-service.ts` calls Gemini through the Vercel AI SDK's Google provider.
 
 The catalog MCP client runs inside the Worker. The placeholder at `POST /api/custom-requests` returns `501` until submission is implemented.
 
-Run `npm run typecheck` and `npm run build` to check the app. [Project specification](docs/PROJECT_SPEC.md)
+Run `npm run typecheck` and `npm run build` to check the app. Run `npm run test:workflow` against a local Temporal server (`localhost:7233` by default, or set `TEMPORAL_ADDRESS`) to test scripted turns without a Gemini key. Run `npm run test:conversation` with FunLab running and your Gemini key in `.env.local`. The live test uses `http://localhost:3000` by default (override with `FUNLAB_TEST_URL`) and checks the explanation, intervening rules request and later confirmation. [Project specification](docs/PROJECT_SPEC.md)
 
 ## Use the catalog from server code
 
 Use `withCatalogClient()` in `src/server/mcp/catalog-mcp.ts`. It connects a client and server in the same process and reads the local activity snapshot without credentials.
 
-Call `search_activities` with `{ "name": "Four Corners" }`, then use the returned ID with `get_activity_details`. Call `check_activity_constraints` with the same ID and known group details. For example, `venueConditions: { "four identifiable corners": true }` records a confirmed room requirement.
+Call `get_activity_details` with `{ "name": "Four Corners" }` or `{ "activityId": "playworks-four-corners" }`. Use `search_activities` to browse by title or tags. Call `check_activity_constraints` with the ID and known group details to see individual checks. For example, `venueConditions: { "four identifiable corners": true }` records a confirmed room requirement. Run `npm run test:catalog` for the MCP and shortlist checks.
 
 ## Inspect guidance retrieval
 
@@ -113,4 +113,4 @@ npm run rag:index -- playworks-skill-guide
 npm run rag:search -- "What signal should I teach children to start and stop a game?" playworks-skill-guide
 ```
 
-The search checks the six closest passages for evidence that answers the question. It prints up to three supporting passages with a verified excerpt, guide title, section ID, and source lines for each. An empty list means the search found no supporting passage. Advice-only turns show the top English recommendation or say the guides could not support an answer. A combined game and advice turn can use the same passages to compose a short tip.
+The search checks the six closest passages for evidence that answers the question. It prints up to three supporting passages with a verified excerpt, guide title, section ID, and source lines for each. The chat displays verified guide excerpts with their guide names. Run `npm run test:ranking` with the full index and Gemini key to check that guide evidence can change the ranking while required group limits still apply.

@@ -34,7 +34,10 @@ export const searchOutput = z.strictObject({
   activities: z.array(activitySchema.pick({ id: true, name: true, tags: true })),
 });
 
-export const detailsInput = z.strictObject({ activityId: label });
+export const detailsInput = z.strictObject({
+  activityId: label.optional().describe('The stable activity ID.'),
+  name: label.optional().describe('An exact or unique partial activity title.'),
+}).refine(({ activityId, name }) => Boolean(activityId) !== Boolean(name), 'Provide one activity ID or title.');
 export const detailsOutput = z.strictObject({
   status: z.enum(['found', 'not_found']),
   activity: activitySchema.nullable(),
@@ -53,7 +56,7 @@ const constraints = z.strictObject({
   accessibilityNeeds: labels.optional().describe('Explicit access needs that require supporting evidence.'),
 });
 
-export const checkInput = detailsInput.extend({ constraints });
+export const checkInput = z.strictObject({ activityId: label, constraints });
 
 // Keep missing evidence distinct from an explicit mismatch so callers can ask for clarification.
 const checkStatus = z.enum(['supported', 'conflicting', 'unknown']);
@@ -83,6 +86,8 @@ export const gameObjective = z.strictObject({
   searchTerms: labels.max(8),
 });
 
+export const userGameObjective = gameObjective.extend({ userWording: label });
+
 export const candidateInput = searchInput.pick({ name: true }).extend({
   constraints: constraints.omit({ venueConditions: true }),
   preferredFields: z.array(preferenceField).optional(),
@@ -92,7 +97,6 @@ export const candidateInput = searchInput.pick({ name: true }).extend({
 export const candidateOutput = z.strictObject({
   candidates: z.array(z.strictObject({
     activity: activitySchema,
-    fit: checkOutput,
     unmetPreferences: labels,
     clarification: z.union([
       z.strictObject({ field: z.literal('venueCondition'), condition: label }),

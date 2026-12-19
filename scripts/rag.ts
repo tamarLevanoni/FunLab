@@ -11,7 +11,7 @@ async function main() {
     const result = await buildGuidanceIndex(first);
     console.log(`Indexed ${result.count} passages; embedded ${result.embedded} new or changed texts.`);
   } else if (command === 'search' && first) {
-    const matches = await findGuidance(first, second);
+    const matches = await findGuidance(first, { guideId: second });
     console.log(JSON.stringify(matches, null, 2));
   } else {
     throw new Error('Use npm run rag:index -- [guide-id] or npm run rag:search -- "question" [guide-id].');
