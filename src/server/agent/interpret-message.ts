@@ -4,7 +4,6 @@ import type { ChatRequest } from '@/shared/chat-api-contract';
 import { generateStructuredOutput } from '../services/gemini-service';
 import { checkInput, gameObjective, preferenceField, searchInput } from '../tools/catalog-schema';
 import type { ChatState } from './conversation-state';
-import { explicitlyMentionsVenue, mentionsDuration, readExplicitGroupDetails } from './explicit-group-details';
 
 // Reuse the catalog's constraint types. Venue answers go through pendingAnswer so the agent can match them to a question.
 const activityUpdates = checkInput.shape.constraints.omit({ venueConditions: true }).extend({
@@ -51,7 +50,6 @@ Write guidanceQuery as a standalone question. Keep the user's goal, known age an
 Decide catalogAction and guidanceQuery independently. On a game request, the skill to practice belongs in objectives. Leave guidanceQuery absent unless the user also asks a separate question about preparing for, facilitating or adapting the session. A group constraint by itself goes in updates.
 Return a short reply in the language of the latest user message for greetings or other turns with no catalog action or guidance query. For an unrelated question, say that the available guides do not support an answer. Leave recommendations, documented rules, fit decisions, and professional advice to the application. Never claim that a custom request was submitted.`;
 
-// Cross-check explicit literals so a routing mistake cannot relax a stated group limit.
 export async function interpretMessage(context: TurnContext): Promise<TurnInterpretation> {
   const model = await generateStructuredOutput(context, interpretationInstruction, modelInterpretationSchema).catch((error) => {
     if (!NoObjectGeneratedError.isInstance(error)) throw error;
@@ -73,24 +71,13 @@ export async function interpretMessage(context: TurnContext): Promise<TurnInterp
     ? 'recommend' : interpretation.catalogAction;
   if (catalogAction !== 'recommend') return interpretation;
 
-  const { values, priorities } = readExplicitGroupDetails(context.message);
-  const updates = { ...interpretation.updates, ...values };
-  if (updates.environment && !explicitlyMentionsVenue(context.message, updates.environment)
-    && updates.environment !== context.request.environment) {
-    delete updates.environment;
-  }
-  if (updates.availableMinutes !== context.request.availableMinutes && !mentionsDuration(context.message)) {
-    delete updates.availableMinutes;
-  }
+  const { updates } = interpretation;
+  // Merge preferences only for fields Gemini updated so unrelated preferences carry across turns.
   const preferred = new Set(context.request.preferredFields);
   for (const field of preferenceField.options) {
     if (updates[field] === undefined) continue;
     if (updates.preferredFields?.includes(field)) preferred.add(field);
     else if (updates.preferredFields !== undefined) preferred.delete(field);
-  }
-  for (const [field, priority] of priorities) {
-    if (priority === 'required') preferred.delete(field);
-    else preferred.add(field);
   }
   return {
     ...interpretation,
