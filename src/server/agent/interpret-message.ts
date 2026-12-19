@@ -9,7 +9,6 @@ import { explicitlyMentionsVenue, mentionsDuration, readExplicitGroupDetails } f
 // Reuse the catalog's constraint types. Venue answers go through pendingAnswer so the agent can match them to a question.
 const activityUpdates = checkInput.shape.constraints.omit({ venueConditions: true }).extend({
   name: searchInput.shape.name.nullable().describe('Use null to clear the named game.'),
-  tags: searchInput.shape.tags.nullable().describe('Use null to clear the previous game preferences.'),
   objectives: z.array(gameObjective).optional(),
   preferredFields: z.array(preferenceField).optional(),
 });
@@ -43,7 +42,7 @@ The input contains the latest message and the current conversation state. Read t
 Use only explicit additions or corrections in updates. Keep age and grade distinct. An empty availableMaterials list means the group said it has no equipment. Omit unchanged or unknown facts.
 Group facts are required by default. When the user makes a field flexible, keep its value in updates and add its field name to preferredFields. For "ideally at most 10 minutes, but longer is fine" set availableMinutes to 10 and include availableMinutes in preferredFields. For "we only have 10 minutes" set availableMinutes to 10 and leave it out of preferredFields. If the user changes only a field's priority, copy the previously known value into updates.
 Set catalogAction to recommend for an explicit game request, a question about whether a game fits the group, an update that continues a game search, or an answer to a pending fit question. Use rules for requests for instructions. A goal alone, like "I want to teach 3-year-olds patience", asks for guidance and does not ask for a game recommendation.
-Include a name for a specifically requested game, using its English title when known. Use null for name if the user asks for a different game without naming one. Use objectives for goals and game mechanics. Set tags to null to clear obsolete tags from an older conversation; do not add tags.
+Include a name for a specifically requested game, using its English title when known. Use null for name if the user asks for a different game without naming one.
 For a game recommendation, put requested skills, mechanics, and other non-structured criteria in objectives. Mark the purpose the game is requested for, explicit musts, and restrictions as required. Mark optional wishes (ideally, preferably, a bonus, nice to have) as preferred. For example, "a game to teach patience" requires practicing patience; "a game, preferably one that teaches patience" makes the same goal preferred. Describe the criterion and use short English search terms for behaviors in the rules, such as "take turns", "one at a time", and "waiting". Preserve negative criteria in the description and offer terms for what would satisfy them. Do not infer a criterion from an unrelated detail.
 Always return updates.objectives. On a new game request include each stated goal, including optional goals, or [] when none is stated. In a follow-up return the full updated list when objectives change, [] to clear it, or null when unchanged.
 Set pendingAnswer only when the user explicitly confirms or denies the current venue question. A numerical answer to a group size question belongs in updates.participantCount.

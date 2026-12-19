@@ -167,16 +167,15 @@ const preferenceLabels: Record<string, string> = {
 // Check the full catalog before narrowing the list. Ask about a game only if the group can resolve its outstanding checks.
 export function findActivityCandidates(
   catalog: Activity[],
-  { name, tags = [], constraints, preferredFields = [], venueConditions }: z.infer<typeof candidateInput>,
+  { name, constraints, preferredFields = [], venueConditions }: z.infer<typeof candidateInput>,
 ): z.infer<typeof candidateOutput> {
   const preferred = new Set<string>(preferredFields.map((field) => field === 'accessibilityNeeds' ? 'accessibilityNeed' : field));
   const requestedName = name?.toLowerCase() ?? '';
-  const requestedTags = tags.map((tag) => tag.toLowerCase());
   const exactName = requestedName && catalog.some((activity) => activity.name.toLowerCase() === requestedName);
   const candidates: z.infer<typeof candidateOutput>['candidates'] = [];
   for (const activity of catalog) {
     if (exactName && activity.name.toLowerCase() !== requestedName) continue;
-    if (!matchesSearch(activity, requestedName, requestedTags)) continue;
+    if (!activity.name.toLowerCase().includes(requestedName)) continue;
     const { checks } = evaluateActivityConstraints(activity, {
       ...constraints,
       venueConditions: venueConditions?.[activity.id],

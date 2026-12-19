@@ -12,7 +12,7 @@ export type CatalogGame = {
   unmetPreferences?: string[];
 };
 
-export type CatalogRecommendations = { games: CatalogGame[]; question?: PendingQuestion };
+export type CatalogResult = { games: CatalogGame[]; question?: PendingQuestion };
 
 type Candidate = z.infer<typeof candidateOutput>['candidates'][number];
 type Objective = NonNullable<ActivityRequest['objectives']>[number];
@@ -79,10 +79,9 @@ async function reviewObjectives(candidates: Candidate[], objectives: Objective[]
 }
 
 // Filter group constraints across the catalog, then verify objectives in the rules of likely matches.
-export async function findGameIdeas({ name, tags, objectives: requestedObjectives, preferredFields, venueConditions, ...constraints }: ActivityRequest): Promise<CatalogRecommendations> {
-  const objectives = requestedObjectives ?? [];
+export async function findGameIdeas({ name, objectives = [], preferredFields, venueConditions, ...constraints }: ActivityRequest): Promise<CatalogResult> {
   const { candidates } = await withCatalogClient((client) => callCatalogTool(client, 'find_activity_candidates', {
-    ...(name ? { name } : { tags: requestedObjectives === undefined ? tags ?? [] : [] }),
+    name: name ?? undefined,
     preferredFields,
     venueConditions,
     constraints,

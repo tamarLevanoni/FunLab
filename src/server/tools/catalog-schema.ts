@@ -83,7 +83,7 @@ export const gameObjective = z.strictObject({
   searchTerms: labels.max(8),
 });
 
-export const candidateInput = searchInput.omit({ limit: true }).extend({
+export const candidateInput = searchInput.pick({ name: true }).extend({
   constraints: constraints.omit({ venueConditions: true }),
   preferredFields: z.array(preferenceField).optional(),
   venueConditions: z.record(label, z.record(label, z.boolean())).optional(),

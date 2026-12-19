@@ -1,7 +1,7 @@
 import {
   allHandlersFinished, ApplicationFailure, condition, defineUpdate, proxyActivities, setHandler, TemporalFailure,
 } from '@temporalio/workflow';
-import type { ChatState, PendingQuestion } from '../agent/conversation-state';
+import type { ChatState } from '../agent/conversation-state';
 import { answerText, formatGameIdeas, formatGameRules } from '../agent/format-answer';
 import type { TurnInterpretation } from '../agent/interpret-message';
 import type { Passage } from '../rag/chunking';
@@ -46,40 +46,8 @@ function applyInterpretation(state: ChatState, { updates, pendingAnswer }: TurnI
   return { ...state, request, pendingQuestion };
 }
 
-// Present the selected games and keep the clarification tied to one displayed game.
-function replyWithGames(state: ChatState, games: CatalogGame[], guidance: string | undefined, legacyResult: boolean) {
-  const confirmed = games.some(({ fit }) => fit?.status === 'supported');
-  const shownGames = games.map(({ activity: { id, name } }) => ({ id, name }));
-  let pendingQuestion: PendingQuestion | undefined;
-
-  // Replay older Activity results using the clarification rules that produced their saved state.
-  if (!confirmed && legacyResult) {
-    for (const { activity, fit } of games) {
-      const condition = fit?.checks.find((check) => check.field === 'venueCondition' && check.status === 'unknown')?.condition;
-      if (condition) {
-        pendingQuestion = {
-          field: 'venueCondition',
-          activityId: activity.id,
-          condition,
-          text: `${answerText.venueQuestion} ${condition}`,
-        };
-        break;
-      }
-    }
-    if (!pendingQuestion && state.request.participantCount === undefined) {
-      pendingQuestion = { field: 'participantCount', text: answerText.countQuestion };
-    }
-  }
-
-  return {
-    answer: [formatGameIdeas(games, confirmed), guidance, pendingQuestion?.text]
-      .filter(Boolean).join('\n\n'),
-    state: { ...state, pendingQuestion, shownGames },
-  };
-}
-
-// Use the catalog records and passage IDs that were actually supplied to the composer.
-function applyGuidedReply(
+// Validate the game and passage references before displaying the advice.
+function guidanceFromReply(
   reply: Awaited<ReturnType<typeof composeGuidedReply>>,
   games: CatalogGame[],
   passages: Passage[],
@@ -87,21 +55,18 @@ function applyGuidedReply(
   if (new Set(reply.gameIds).size !== reply.gameIds.length) {
     throw new Error('The reply selected a game more than once.');
   }
-  const selected = reply.gameIds.map((id) => {
-    const game = games.find(({ activity }) => activity.id === id);
-    if (!game) throw new Error('The reply selected a game that was not supplied.');
-    return game;
-  });
-
-  let guidance: string = answerText.insufficientGuidance;
-  if (reply.advice) {
-    const { passageId, text } = reply.advice;
-    const passage = passages.find(({ id }) => id === passageId);
-    if (!passage) throw new Error('The reply cited a passage that was not retrieved.');
-    guidance = text;
+  for (const id of reply.gameIds) {
+    if (!games.some(({ activity }) => activity.id === id)) {
+      throw new Error('The reply selected a game that was not supplied.');
+    }
   }
 
-  return { games: selected, guidance };
+  if (!reply.advice) return answerText.insufficientGuidance;
+  const { passageId, text } = reply.advice;
+  if (!passages.some(({ id }) => id === passageId)) {
+    throw new Error('The reply cited a passage that was not retrieved.');
+  }
+  return text;
 }
 
 // Interpret the message, apply its changes, and build the reply from the required sources.
@@ -117,14 +82,11 @@ async function buildTurnReply(message: string, previous: ChatState = { request: 
 
   // Wait for both parallel lookups before releasing the turn, even if the catalog fails.
   const [catalog, retrieval] = await Promise.allSettled([
-    catalogAction === 'none' ? [] : lookupCatalog(catalogAction, state),
+    catalogAction === 'none' ? { games: [], question: undefined } : lookupCatalog(catalogAction, state),
     guidanceQuery ? retrieveGuidance(guidanceQuery) : [],
   ]);
   if (catalog.status === 'rejected') throw catalog.reason;
 
-  // Earlier Workflow histories and the rules Activity store the original array shape.
-  const catalogResult = catalog.value;
-  const games = Array.isArray(catalogResult) ? catalogResult : catalogResult.games;
   const passages = retrieval.status === 'fulfilled' ? retrieval.value : [];
   const [firstPassage] = passages;
   const passageGuidance = firstPassage?.recommendation
@@ -137,34 +99,35 @@ async function buildTurnReply(message: string, previous: ChatState = { request: 
     return { answer: passageGuidance, state };
   }
 
+  const { games, question } = catalog.value;
   let guidance = guidanceQuery ? passageGuidance : undefined;
-  let selectedGames = games;
   // Compose a combined reply only when both sources returned results.
   if (guidanceQuery && games.length && passages.length) {
     try {
       const reply = await composeGuidedReply({
         message, request: state.request, catalogAction, guidanceQuery, games, passages,
       });
-      const composed = applyGuidedReply(reply, games, passages);
-      selectedGames = Array.isArray(catalogResult) ? composed.games : games;
-      guidance = composed.guidance;
+      guidance = guidanceFromReply(reply, games, passages);
     } catch {
       guidance = answerText.unavailableGuidance;
     }
   }
 
   if (catalogAction === 'recommend') {
-    const question = Array.isArray(catalogResult) ? undefined : catalogResult.question;
     if (question) {
       return {
         answer: [guidance, question.text].filter(Boolean).join('\n\n'),
         state: { ...state, pendingQuestion: question, shownGames: [] },
       };
     }
-    return replyWithGames(state, selectedGames, guidance, Array.isArray(catalogResult));
+    const shownGames = games.map(({ activity: { id, name } }) => ({ id, name }));
+    return {
+      answer: [formatGameIdeas(games), guidance].filter(Boolean).join('\n\n'),
+      state: { ...state, pendingQuestion: undefined, shownGames },
+    };
   }
 
-  const game = selectedGames[0]?.activity;
+  const game = games[0]?.activity;
   return {
     answer: [game ? formatGameRules(game) : answerText.whichGame, guidance].filter(Boolean).join('\n\n'),
     state: game ? { ...state, shownGames: [{ id: game.id, name: game.name }] } : state,
