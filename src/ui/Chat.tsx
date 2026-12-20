@@ -1,7 +1,8 @@
 'use client';
 
 import { useRef, useState, type FormEvent } from 'react';
-import type { ChatRequest, ChatResponse } from '@/shared/chat-api-contract';
+import { chatResponseSchema, type ChatReply, type ChatRequest } from '@/shared/chat-api-contract';
+import GameRecommendation from './GameRecommendation';
 
 const labels = {
   title: 'What can your group play?',
@@ -16,10 +17,7 @@ const labels = {
   you: 'Your request',
 };
 
-type Turn = {
-  message: string;
-  answer: string;
-};
+type Turn = ChatReply & { id: string; message: string };
 
 // Keep the transcript and the server-issued identifier for this instance of the chat.
 export default function Chat() {
@@ -54,9 +52,9 @@ export default function Chat() {
         body: JSON.stringify(body),
       });
 
-      const reply: ChatResponse & { error?: string } = await response.json();
+      const payload = await response.json();
       if (!response.ok) {
-        if (response.status === 404 && reply?.error === 'conversation_expired') {
+        if (response.status === 404 && payload?.error === 'conversation_expired') {
           // Reset the transcript and ID so the next message can start a fresh conversation.
           pending.current = null;
           setConversationId(undefined);
@@ -68,13 +66,10 @@ export default function Chat() {
         throw new Error(`Chat request failed with status ${response.status}`);
       }
 
-      if (typeof reply?.answer !== 'string' || typeof reply.conversationId !== 'string') {
-        throw new Error('Chat response is missing an answer or a conversation ID');
-      }
-
       // Keep the ID for follow-ups and add the turn to the transcript once the server answers.
-      setConversationId(reply.conversationId);
-      setTurns((previous) => [...previous, { message: text, answer: reply.answer }]);
+      const { conversationId: nextConversationId, ...reply } = chatResponseSchema.parse(payload);
+      setConversationId(nextConversationId);
+      setTurns((previous) => [...previous, { id: body.turnId, message: text, ...reply }]);
       setMessage('');
       pending.current = null;
     } catch {
@@ -95,15 +90,22 @@ export default function Chat() {
         <h1 id="chat-title">{labels.title}</h1>
 
         <div className="turns" role="log" aria-label={labels.conversation}>
-          {turns.map(({ message: question, answer }, index) => (
-            <div className="turn" key={index}>
+          {turns.map(({ id, message: question, answer, games }) => (
+            <div className="turn" key={id}>
               <div className="message question">
                 <span>{labels.you}</span>
                 <p dir="auto">{question}</p>
               </div>
               <div className="message answer">
                 <span>FunLab</span>
-                <p dir="auto">{answer}</p>
+                {answer && <p dir="auto">{answer}</p>}
+                {games.length > 0 && (
+                  <div className="game-cards">
+                    {games.map((game) => (
+                      <GameRecommendation key={game.id} game={game} hebrew={/\p{Script=Hebrew}/u.test(question)} />
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           ))}

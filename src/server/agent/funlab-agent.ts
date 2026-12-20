@@ -15,5 +15,5 @@ export async function handleTurn(input: ChatRequest): Promise<AgentTurn> {
   });
 
   if (result.status !== 'answered') return result;
-  return { status: 'answered', response: { conversationId, answer: result.answer } };
+  return { status: 'answered', response: { conversationId, ...result.reply } };
 }

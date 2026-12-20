@@ -1,3 +1,4 @@
+import type { ChatReply, GameCard } from '@/shared/chat-api-contract';
 import type { Activity } from '../tools/catalog-schema';
 import type { CatalogGame, CatalogResult } from '../services/catalog-service';
 import type { GuidanceResult } from '../rag/guidance-index';
@@ -20,19 +21,9 @@ const answerText = {
   insufficientGuidance: 'I couldn’t find a supported answer in the available guides.',
 };
 
-// Format the documented game name and rules for the visible transcript.
-function formatGameRules(game: Activity): string {
-  return `${game.name}\n${game.instructions}`;
-}
-
-// List confirmed matches and explain any unmet preferences.
-function formatGameIdeas(games: CatalogGame[]): string {
-  const heading = games.length ? answerText.matches : answerText.noMatch;
-  return [heading, ...games.map(({ activity, unmetPreferences, guideEvidence }) => [
-    formatGameRules(activity),
-    unmetPreferences?.length ? `This option may not meet these preferences: ${unmetPreferences.join(', ')}.` : undefined,
-    guideEvidence ? `Rule supporting the guide recommendation: “${guideEvidence}”` : undefined,
-  ].filter(Boolean).join('\n'))].join('\n\n');
+function gameCard({ activity, unmetPreferences = [], guideEvidence }: CatalogGame, showInstructions: boolean): GameCard {
+  const { tags, ...details } = activity;
+  return { ...details, unmetPreferences, guideEvidence, showInstructions };
 }
 
 function formatGuidance(guidance?: GuidanceResult): string | undefined {
@@ -62,27 +53,30 @@ export function formatSourcedReply(
   catalog: CatalogAnswer | undefined,
   guidance: GuidanceResult | undefined,
   venueRevision: number,
-): Omit<ConversationTurn, 'user'> {
+): ChatReply & Pick<ConversationTurn, 'venueQuestion'> {
   const parts = new Set<string>();
-  const reply: Omit<ConversationTurn, 'user' | 'assistant'> = {};
+  let venueQuestion: ConversationTurn['venueQuestion'];
+  let cards: GameCard[] = [];
 
   switch (catalog?.type) {
     case 'recommendations': {
       const { games, clarification, namedGameIssue, guidance: rankingGuidance } = catalog.result;
       if (clarification?.field === 'venueCondition') {
         parts.add(`${answerText.venueQuestion} ${clarification.venue.condition}`);
-        reply.venueQuestion = { ...clarification.venue, venueRevision };
+        venueQuestion = { ...clarification.venue, venueRevision };
       } else if (clarification) parts.add(answerText.countQuestion);
       else if (namedGameIssue) parts.add(formatNamedGameIssue(namedGameIssue));
-      else parts.add(formatGameIdeas(games));
-      if (games.length) reply.games = games.map(({ activity: { id, name } }) => ({ id, name }));
+      else {
+        parts.add(games.length ? answerText.matches : answerText.noMatch);
+        cards = games.map((game) => gameCard(game, false));
+      }
       const rankingText = formatGuidance(rankingGuidance);
       if (rankingText) parts.add(rankingText);
       break;
     }
     case 'rules':
-      parts.add(catalog.game ? formatGameRules(catalog.game) : answerText.whichGame);
-      if (catalog.game) reply.games = [{ id: catalog.game.id, name: catalog.game.name }];
+      if (catalog.game) cards = [gameCard({ activity: catalog.game }, true)];
+      else parts.add(answerText.whichGame);
       break;
     case 'unavailable':
       parts.add(answerText.unavailableCatalog);
@@ -91,5 +85,5 @@ export function formatSourcedReply(
 
   const guidanceText = formatGuidance(guidance);
   if (guidanceText) parts.add(guidanceText);
-  return { ...reply, assistant: [...parts].join('\n\n') };
+  return { answer: [...parts].join('\n\n'), games: cards, venueQuestion };
 }

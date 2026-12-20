@@ -1,4 +1,5 @@
 import { ApplicationFailure, condition, defineUpdate, proxyActivities, setHandler, TemporalFailure } from '@temporalio/workflow';
+import type { ChatReply } from '@/shared/chat-api-contract';
 import type { ChatState } from '../agent/conversation-state';
 import { resolveTurn } from '../agent/resolve-turn';
 import type * as activities from './activities';
@@ -15,20 +16,20 @@ const replyUpdate = defineUpdate<TurnResult, [TurnSubmission]>(buildTurnReplyUpd
 export async function conversationWorkflow(): Promise<void> {
   let state: ChatState | undefined;
   let activeTurn = false;
-  const answers = new Map<string, string>();
+  const replies = new Map<string, ChatReply>();
 
   setHandler(replyUpdate, async ({ turnId, message }) => {
     // Busy and failed attempts can retry. Only a completed reply saves the submission's ID.
-    const answer = answers.get(turnId);
-    if (answer !== undefined) return { status: 'answered', answer };
+    const reply = replies.get(turnId);
+    if (reply !== undefined) return { status: 'answered', reply };
     if (activeTurn) return { status: 'busy' };
 
     activeTurn = true;
     try {
       const next = await resolveTurn(message, turnActivities, state);
       state = next.state;
-      answers.set(turnId, next.answer);
-      return { status: 'answered', answer: next.answer };
+      replies.set(turnId, next.reply);
+      return { status: 'answered', reply: next.reply };
     } catch (error) {
       // Fail the Update so the HTTP request receives an error without retrying the Workflow Task.
       throw error instanceof TemporalFailure ? error : ApplicationFailure.fromError(error);

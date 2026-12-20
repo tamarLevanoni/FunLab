@@ -7,7 +7,7 @@ import { POST } from '../src/app/api/chat/route';
 import type { TurnContext } from '../src/server/agent/conversation-state';
 import type { TurnPlan } from '../src/server/agent/interpret-message';
 import { conversationTaskQueue } from '../src/server/temporal/turn-contract';
-import type { ChatRequest, ChatResponse } from '../src/shared/chat-api-contract';
+import { chatResponseSchema, type ChatRequest } from '../src/shared/chat-api-contract';
 
 function postTurn(request: ChatRequest) {
   return POST(new Request('http://localhost/api/chat', {
@@ -17,10 +17,10 @@ function postTurn(request: ChatRequest) {
   }));
 }
 
-async function answerTurn(request: ChatRequest): Promise<ChatResponse> {
+async function answerTurn(request: ChatRequest) {
   const response = await postTurn(request);
   assert.equal(response.status, 200);
-  return response.json();
+  return chatResponseSchema.parse(await response.json());
 }
 
 test('the chat retries a submission without applying its correction twice', { timeout: 120_000 }, async (t) => {

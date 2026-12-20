@@ -8,9 +8,8 @@ import { resolveTurn } from '../src/server/agent/resolve-turn';
 import { findGuidance } from '../src/server/rag/guidance-index';
 import { findGameIdeas, findGameRules } from '../src/server/services/catalog-service';
 import { generateStructuredOutput } from '../src/server/services/gemini-service';
-import type { ChatRequest } from '../src/shared/chat-api-contract';
+import { chatResponseSchema, type ChatRequest } from '../src/shared/chat-api-contract';
 
-const chatReply = z.object({ conversationId: z.uuid(), answer: z.string().trim().min(1) });
 const explanationGrade = z.object({
   definesRequirement: z.boolean(),
   givesConcreteCheck: z.boolean(),
@@ -33,7 +32,7 @@ async function sendMessage(endpoint: URL, body: Omit<ChatRequest, 'turnId'>) {
   });
   const payload: unknown = await response.json();
   assert.equal(response.status, 200, `Chat returned ${response.status} for ${JSON.stringify(body.message)}: ${JSON.stringify(payload)}`);
-  return chatReply.parse(payload);
+  return chatResponseSchema.parse(payload);
 }
 
 test('the chat explains how to check for four identifiable corners when the user is confused', async (t) => {
@@ -66,13 +65,17 @@ test('the chat explains how to check for four identifiable corners when the user
     conversationId: first.conversationId,
     message: 'Before we decide about the room, how do you play Four Corners?',
   });
-  assert.match(rules.answer, /Four Corners[\s\S]+four corners/i);
+  assert.equal(rules.games[0]?.name, 'Four Corners');
+  assert.match(rules.games[0].instructions, /four corners/i);
+  assert.equal(rules.games[0].showInstructions, true);
 
   const confirmed = await sendMessage(endpoint, {
     conversationId: first.conversationId,
     message: 'Back to the room question: yes, we have four corners the children can tell apart. Four more children joined. Does the game fit now?',
   });
-  assert.match(confirmed.answer, /These games fit the details you provided\.\s+Four Corners/);
+  assert.equal(confirmed.answer, 'These games fit the details you provided.');
+  assert.equal(confirmed.games[0]?.name, 'Four Corners');
+  assert.equal(confirmed.games[0].showInstructions, false);
 });
 
 test('natural requests choose the right plan and preserve the user’s goals', async (t) => {
@@ -152,7 +155,7 @@ test('natural requests choose the right plan and preserve the user’s goals', a
   });
 
   await t.test('a rules question can return a guide tip in the same answer', async () => {
-    const { answer } = await resolveTurn(
+    const { reply } = await resolveTurn(
       'איך משחקים בראשון, ואיך מלמדים את הילדים סימן להתחלה ולעצירה?',
       { interpretMessage, findGameIdeas, findGameRules, findGuidance },
       {
@@ -165,7 +168,8 @@ test('natural requests choose the right plan and preserve the user’s goals', a
         }],
       },
     );
-    assert.match(answer, /^Four Corners\n/);
-    assert.match(answer, /Skill Development Game Guide[^\n]+: “[^\n]*\bstop\b/i, answer);
+    assert.equal(reply.games[0]?.name, 'Four Corners');
+    assert.equal(reply.games[0].showInstructions, true);
+    assert.match(reply.answer, /Skill Development Game Guide[^\n]+: “[^\n]*\bstop\b/i, reply.answer);
   });
 });

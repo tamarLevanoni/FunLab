@@ -1,16 +1,17 @@
 # FunLab project specification
 
-FunLab helps teachers, facilitators, and caregivers find documented, screen-free games for groups of children. They describe the group in a chat and get up to three suitable games with instructions, a question that helps confirm a match, or a clear message when the catalog cannot confirm a fit.
+FunLab helps teachers, facilitators, and caregivers find documented, screen-free games for groups of children. They describe the group in a chat and get up to three expandable game cards, a question that helps confirm a match, or a clear message when the catalog cannot confirm a fit.
 
 ## What users can do
 
-- **Find games for a group.** Describe the children’s age or grade, group size, available time, equipment, setting, and any accessibility needs. Include goals such as helping children get to know each other, or preferences such as including some movement.
-- **Check a specific game or ask how to play.** Ask whether a named game fits the group, or request the documented rules for a game by name or by referring to an earlier suggestion.
+- **Find games for a group.** Describe the children’s age or grade, group size, available time, equipment, setting, and any accessibility needs. Cards show documented group size, time, age or grade, equipment, and setting where available. Space requirements and unverified preferences are visible without opening the card. Select **How to play** to reveal the documented instructions.
+- **Check a specific game or ask how to play.** Ask whether a named game fits the group, or request the documented rules for a game by name or by referring to an earlier suggestion. A direct request for rules opens the card’s instructions immediately.
+- **Share a game.** An open card links to a standalone game page in a new tab. The page shows the complete instructions, equipment, and space requirements from the catalog. Use **Copy game link** to share the page by its game ID.
 - **Ask for guidance.** Get advice on choosing, facilitating, or adapting an activity. When a guide supports the answer, FunLab shows a verified excerpt and names the source.
 
 A short description of a group can start a search. Users can ask for game rules and facilitation advice in the same message. FunLab returns the part it can verify when the other part needs a clarification or a source is unavailable.
 
-The interface and source materials are in English. Direct conversational replies use the user’s language.
+The interface and source materials are in English. Direct conversational replies use the user’s language. A card in a reply to a Hebrew message uses **איך משחקים?** and **לעמוד המשחק**.
 
 ## How FunLab checks fit
 

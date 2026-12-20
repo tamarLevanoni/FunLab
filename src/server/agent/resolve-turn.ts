@@ -1,3 +1,4 @@
+import type { ChatReply } from '@/shared/chat-api-contract';
 import type { ChatState } from './conversation-state';
 import { formatSourcedReply, type CatalogAnswer } from './format-answer';
 import type { interpretMessage, TurnIntent, TurnPlan } from './interpret-message';
@@ -20,12 +21,25 @@ export async function resolveTurn(
   const plan = await dependencies.interpretMessage({ ...previous, message });
   const { invalidConfirmation, ...state } = applyFacts(previous, plan);
   const { intent } = plan;
-  const reply = invalidConfirmation
-    ? { assistant: 'Which requirement are you confirming for the current play area?' }
-    : intent.type === 'reply' ? { assistant: intent.text } : await resolveSourcedReply(state, intent, dependencies);
+  const { answer, games, venueQuestion } = invalidConfirmation
+    ? { answer: 'Which requirement are you confirming for the current play area?', games: [], venueQuestion: undefined }
+    : intent.type === 'reply' ? { answer: intent.text, games: [], venueQuestion: undefined }
+      : await resolveSourcedReply(state, intent, dependencies);
+  const reply: ChatReply = { answer, games };
+  // Keep the catalog text and card order available for follow-up references.
+  const assistant = [answer, ...games.map(({ name, instructions, unmetPreferences, guideEvidence }) => [
+    `${name}\n${instructions}`,
+    unmetPreferences.length ? `Unverified preferences: ${unmetPreferences.join(', ')}.` : undefined,
+    guideEvidence ? `Rule supporting the guide recommendation: “${guideEvidence}”` : undefined,
+  ].filter(Boolean).join('\n'))].filter(Boolean).join('\n\n');
   return {
-    answer: reply.assistant,
-    state: { ...state, history: [...state.history, { user: message, ...reply }] },
+    reply,
+    state: { ...state, history: [...state.history, {
+      user: message,
+      assistant,
+      games: games.length ? games.map(({ id, name }) => ({ id, name })) : undefined,
+      venueQuestion,
+    }] },
   };
 }
 

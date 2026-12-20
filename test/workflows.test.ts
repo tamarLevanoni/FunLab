@@ -236,11 +236,12 @@ test('short follow-ups retain context, and mixed questions preserve each availab
     const separate = await start();
     const send = (message: string, handle = main) =>
       handle.executeUpdate<TurnResult, [TurnSubmission]>(buildTurnReplyUpdate, { args: [{ turnId: randomUUID(), message }] });
-    const answer = async (message: string, handle = main) => {
+    const reply = async (message: string, handle = main) => {
       const result = await send(message, handle);
       assert.equal(result.status, 'answered');
-      return result.answer;
+      return result.reply;
     };
+    const answer = async (message: string, handle = main) => (await reply(message, handle)).answer;
     const input = (message: string) => {
       const call = interpret.mock.calls.find(({ arguments: [context] }) => context.message === message);
       assert.ok(call, `Missing model input for ${message}`);
@@ -248,26 +249,39 @@ test('short follow-ups retain context, and mixed questions preserve each availab
     };
 
     try {
-      assert.equal(await answer(initial), venueQuestion);
+      assert.deepEqual(await reply(initial), { answer: venueQuestion, games: [] });
       assert.equal(await answer(confused), explanation);
       assert.equal(ideas.mock.callCount(), 1);
       assert.equal(retrieve.mock.callCount(), 0);
-      const ruleAnswer = await answer(rulesOnly);
-      assert.match(ruleAnswer, /^Four Corners\n/);
+      const rulesReply = await reply(rulesOnly);
+      assert.equal(rulesReply.answer, '');
+      assert.equal(rulesReply.games[0]?.name, 'Four Corners');
+      assert.match(rulesReply.games[0].instructions, /four corners/i);
+      assert.equal(rulesReply.games[0].showInstructions, true);
       assert.equal(await answer('שלום', separate), 'שלום!');
       assert.deepEqual(input('שלום').history, []);
 
-      assert.match(await answer(confirm), /These games fit[\s\S]+Four Corners/);
+      const matchSubmission = { turnId: randomUUID(), message: confirm };
+      const match = await main.executeUpdate<TurnResult, [TurnSubmission]>(buildTurnReplyUpdate, { args: [matchSubmission] });
+      assert.equal(match.status, 'answered');
+      assert.equal(match.reply.answer, 'These games fit the details you provided.');
+      assert.deepEqual(match.reply.games, [{ ...rulesReply.games[0], showInstructions: false }]);
+      assert.deepEqual(match.reply.games[0].durationMinutes, { min: 5, max: 10 });
+      assert.deepEqual(match.reply.games[0].participantCount, { min: 5, max: 60 });
+      assert.deepEqual(match.reply.games[0].materials, []);
+      assert.deepEqual(match.reply.games[0].constraints, [condition]);
+      assert.deepEqual(await main.executeUpdate<TurnResult, [TurnSubmission]>(buildTurnReplyUpdate, { args: [matchSubmission] }), match);
+      assert.equal(ideas.mock.callCount(), 2);
       assert.deepEqual(input(confirm).history.map(({ user, assistant }) => [user, assistant]), [
-        [initial, venueQuestion], [confused, explanation], [rulesOnly, ruleAnswer],
+        [initial, venueQuestion], [confused, explanation], [rulesOnly, `Four Corners\n${rulesReply.games[0].instructions}`],
       ]);
       const confirmedFacts = ideas.mock.calls[1].arguments[0];
       assert.equal(confirmedFacts.participantCount, 16);
       assert.deepEqual(confirmedFacts.venueConditions, { [gameId]: { [condition]: true } });
 
-      assert.match(await answer(correction), /These games fit[\s\S]+Four Corners/);
+      assert.deepEqual(await reply(correction), match.reply);
       assert.deepEqual(ideas.mock.calls[2].arguments[0], { ...confirmedFacts, participantCount: 14 });
-      assert.equal(await answer(mixed), `${ruleAnswer}\n\n${guideAnswer}`);
+      assert.deepEqual(await reply(mixed), { answer: guideAnswer, games: rulesReply.games });
       assert.deepEqual(rules.mock.calls[1].arguments, [{ activityId: gameId }]);
       assert.deepEqual(retrieve.mock.calls.map(({ arguments: args }) => args), [[aboutJoining]]);
 
@@ -277,8 +291,9 @@ test('short follow-ups retain context, and mixed questions preserve each availab
       assert.equal(rules.mock.callCount(), 2);
       assert.equal(await answer('מה החוקים של Octopus, ואיך משלבים ילדים ביישנים?'),
         `The activity catalog is unavailable right now.\n\n${guideAnswer}`);
-      assert.equal(await answer('מה החוקים של Four Corners, ואיך מנחים?'),
-        `${ruleAnswer}\n\nProfessional guidance is unavailable right now.`);
+      assert.deepEqual(await reply('מה החוקים של Four Corners, ואיך מנחים?'), {
+        answer: 'Professional guidance is unavailable right now.', games: rulesReply.games,
+      });
 
       await answer('עברנו לכיתה אחרת');
       assert.match(await answer('כן לשאלה על הכיתה הקודמת'), /current play area/);
@@ -295,7 +310,7 @@ test('short follow-ups retain context, and mixed questions preserve each availab
       await holdEntered.promise;
       assert.deepEqual(await send('overlap'), { status: 'busy' });
       releaseHold.resolve();
-      assert.deepEqual(await holding, { status: 'answered', answer: 'Okay.' });
+      assert.deepEqual(await holding, { status: 'answered', reply: { answer: 'Okay.', games: [] } });
     } finally {
       releaseHold.resolve();
       await Promise.allSettled([main.terminate('Finished testing'), separate.terminate('Finished testing')]);
