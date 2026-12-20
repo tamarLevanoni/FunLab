@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { formatSourcedReply } from '../src/server/agent/format-answer';
 import { resolveTurn } from '../src/server/agent/resolve-turn';
 import { withCatalogClient } from '../src/server/mcp/catalog-mcp';
 import { findGameIdeas, findGameRules, reviewRankedCandidates } from '../src/server/services/catalog-service';
@@ -28,6 +29,23 @@ function citeRules(games: ReturnType<typeof game>[], withGuide: boolean) {
 }
 
 const baseline = Array.from({ length: 20 }, (_, index) => game(index + 1, turnRule));
+
+test('missing guide evidence is shown only when there is nothing else to show', () => {
+  const venue = { game: { id: 'four-corners', name: 'Four Corners' }, condition: 'four identifiable corners' };
+  const clarification = formatSourcedReply({
+    type: 'recommendations',
+    result: { games: [], clarification: { field: 'venueCondition', venue }, guidance: 'insufficient' },
+  }, undefined, 1);
+  assert.equal(clarification.answer, 'Can the play area meet this requirement? four identifiable corners');
+  assert.deepEqual(clarification.venueQuestion, { ...venue, venueRevision: 1 });
+
+  const rules = formatSourcedReply({ type: 'rules', game: game(1, turnRule).activity }, 'insufficient', 0);
+  assert.equal(rules.answer, '');
+  assert.equal(rules.games[0]?.instructions, turnRule);
+
+  const standalone = formatSourcedReply(undefined, 'insufficient', 0);
+  assert.equal(standalone.answer, 'I couldn’t find a supported answer in the available guides.');
+});
 
 function mockRuleReview(
   t: TestContext,

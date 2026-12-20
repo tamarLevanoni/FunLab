@@ -26,10 +26,9 @@ function gameCard({ activity, unmetPreferences = [], guideEvidence }: CatalogGam
   return { ...details, unmetPreferences, guideEvidence, showInstructions };
 }
 
-function formatGuidance(guidance?: GuidanceResult): string | undefined {
+function formatGuidance(guidance?: Exclude<GuidanceResult, 'insufficient'>): string | undefined {
   if (guidance === undefined) return undefined;
   if (guidance === 'unavailable') return answerText.unavailableGuidance;
-  if (guidance === 'insufficient') return answerText.insufficientGuidance;
   const { guideTitle, headingPath, recommendation } = guidance;
   return `${[guideTitle, ...headingPath].join(' / ')}: “${recommendation}”`;
 }
@@ -60,7 +59,7 @@ export function formatSourcedReply(
 
   switch (catalog?.type) {
     case 'recommendations': {
-      const { games, clarification, namedGameIssue, guidance: rankingGuidance } = catalog.result;
+      const { games, clarification, namedGameIssue } = catalog.result;
       if (clarification?.field === 'venueCondition') {
         parts.add(`${answerText.venueQuestion} ${clarification.venue.condition}`);
         venueQuestion = { ...clarification.venue, venueRevision };
@@ -70,8 +69,6 @@ export function formatSourcedReply(
         parts.add(games.length ? answerText.matches : answerText.noMatch);
         cards = games.map((game) => gameCard(game, false));
       }
-      const rankingText = formatGuidance(rankingGuidance);
-      if (rankingText) parts.add(rankingText);
       break;
     }
     case 'rules':
@@ -83,7 +80,14 @@ export function formatSourcedReply(
       break;
   }
 
-  const guidanceText = formatGuidance(guidance);
-  if (guidanceText) parts.add(guidanceText);
+  const guidanceResults = [catalog?.type === 'recommendations' ? catalog.result.guidance : undefined, guidance];
+  for (const result of guidanceResults) {
+    if (result === 'insufficient') continue;
+    const text = formatGuidance(result);
+    if (text) parts.add(text);
+  }
+  if (!parts.size && !cards.length && guidanceResults.includes('insufficient')) {
+    parts.add(answerText.insufficientGuidance);
+  }
   return { answer: [...parts].join('\n\n'), games: cards, venueQuestion };
 }
