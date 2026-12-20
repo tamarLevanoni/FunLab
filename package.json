@@ -15,7 +15,7 @@
     "test:conversation:local": "node --import tsx --test test/conversation-flow.test.ts",
     "test:ranking": "tsx --test test/guided-ranking.test.ts",
     "test:workflow": "tsx --test test/workflows.test.ts test/chat-retry.test.ts",
-    "temporal:worker": "tsx scripts/temporal-worker.ts",
+    "temporal:worker": "tsx watch --clear-screen=false --include 'src/server/**/*.ts' --include 'src/shared/**/*.ts' scripts/temporal-worker.ts",
     "rag:index": "tsx scripts/rag.ts index",
     "rag:search": "tsx scripts/rag.ts search"
   },
