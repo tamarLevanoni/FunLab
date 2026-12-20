@@ -41,14 +41,14 @@ test('the chat retries a submission without applying its correction twice', { ti
       firstAttempt = false;
       throw new Error('Interpreter unavailable');
     }
-    const previousCount = context.request.participantCount;
+    const previousCount = context.request.participantCount?.min ?? undefined;
     if (previousCount === 12) {
       entered.resolve();
       await release.promise;
     }
     const participantCount = previousCount === undefined ? 12 : previousCount + 4;
     return {
-      updates: { participantCount },
+      updates: { participantCount: { min: participantCount, max: participantCount } },
       venueConfirmations: [],
       intent: { type: 'reply', text: `${participantCount} children now.` },
     };
@@ -87,7 +87,7 @@ test('the chat retries a submission without applying its correction twice', { ti
       assert.equal(another.answer, '20 children now.');
       assert.deepEqual(await answerTurn(submission), completed);
       assert.deepEqual(interpretMessage.mock.calls.map(({ arguments: [context] }) => context.request.participantCount),
-        [undefined, undefined, 12, 16]);
+        [undefined, undefined, { min: 12, max: 12 }, { min: 16, max: 16 }]);
       assert.deepEqual(interpretMessage.mock.calls[3].arguments[0].history.map(({ user }) => user),
         [initial.message, correction]);
     } finally {

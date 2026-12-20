@@ -10,11 +10,11 @@ import { findGameIdeas, findGameRules } from '../src/server/temporal/activities'
 import { buildTurnReplyUpdate, conversationWorkflowType, type TurnResult, type TurnSubmission } from '../src/server/temporal/turn-contract';
 
 test('Gemini receives the exact earlier messages, current facts and numbered catalog references', () => {
-  const venueQuestion = { game: { id: 'game', name: 'Game' }, condition: 'four corners', venueRevision: 1 };
+  const venueQuestions = { venueRevision: 1, requirements: [{ games: [{ id: 'game', name: 'Game' }], condition: 'four corners' }] };
   const messages = conversationMessages({
-    message: 'Yes, and four more joined.', request: { participantCount: 12 }, venueRevision: 1,
+    message: 'Yes, and four more joined.', request: { participantCount: { min: 12, max: 12 } }, venueRevision: 1,
     history: [
-      { user: 'Can we play it with 12?', assistant: 'Do you have four corners?', venueQuestion },
+      { user: 'Can we play it with 12?', assistant: 'Do you have four corners?', venueQuestions },
       { user: 'What are the rules?', assistant: 'Choose a corner.' },
     ],
   });
@@ -28,8 +28,8 @@ test('Gemini receives the exact earlier messages, current facts and numbered cat
   assert.equal(latest?.role, 'user');
   assert.ok(typeof latest.content === 'string');
   assert.deepEqual(JSON.parse(latest.content), {
-    message: 'Yes, and four more joined.', request: { participantCount: 12 }, venueRevision: 1,
-    catalogReferences: [{ turn: 1, venueQuestion }],
+    message: 'Yes, and four more joined.', request: { participantCount: { min: 12, max: 12 } }, venueRevision: 1,
+    catalogReferences: [{ turn: 1, venueQuestions }],
   });
 });
 
@@ -79,7 +79,7 @@ function mockGeminiPlan(t: TestContext, modelPlan: unknown) {
 test('a priority-only turn makes the stored time required and preserves other preferences', async (t) => {
   const fetchMock = mockGeminiPlan(t, { ...emptyPlan, updates: { priorities: { availableMinutes: 'required' } }, intent: recommend });
   const request: TurnContext['request'] = {
-    availableMinutes: 10, environment: 'classroom', preferredFields: ['availableMinutes', 'environment'],
+    availableMinutes: { min: null, max: 10 }, environment: 'classroom', preferredFields: ['availableMinutes', 'environment'],
   };
   const plan = await interpretMessage({ request, message: 'The time limit is strict.', venueRevision: 0, history: [] });
   assert.deepEqual(plan.intent, recommend);
@@ -91,7 +91,7 @@ test('a priority-only turn makes the stored time required and preserves other pr
   assert.deepEqual(variants.map(({ properties }) => properties.type.enum[0]), ['reply', 'explainSearch', 'recommendGames', 'gameRules', 'guidance']);
   assert.deepEqual(plan.updates, { preferredFields: ['environment'] });
   assert.deepEqual({ ...request, ...plan.updates }, {
-    availableMinutes: 10, environment: 'classroom', preferredFields: ['environment'],
+    availableMinutes: { min: null, max: 10 }, environment: 'classroom', preferredFields: ['environment'],
   });
 });
 
@@ -103,15 +103,17 @@ test('withdrawing a group fact removes it from the catalog request and keeps the
   const condition = 'four identifiable corners';
   const previous: ChatState = {
     request: {
-      participantCount: 12,
-      ageYears: 8,
-      availableMinutes: 10,
+      participantCount: { min: 12, max: 12 },
+      ageYears: { min: 8, max: 8 },
+      availableMinutes: { min: null, max: 10 },
       availableMaterials: ['cones'],
       preferredFields: ['participantCount', 'availableMinutes'],
       venueConditions: { [game.id]: { [condition]: true } },
     },
     history: [
-      { user: original, assistant: 'Are there four distinct corners?', venueQuestion: { game, condition, venueRevision: 1 } },
+      { user: original, assistant: 'Are there four distinct corners?', venueQuestions: {
+        venueRevision: 1, requirements: [{ games: [game], condition }],
+      } },
       { user: confirmed, assistant: 'You can play Four Corners.' },
     ],
     venueRevision: 1,
@@ -119,7 +121,7 @@ test('withdrawing a group fact removes it from the catalog request and keeps the
   mockGeminiPlan(t, {
     intent: recommend,
     updates: { withdrawnFacts: ['participantCount'], availableMaterials: [] },
-    venueConfirmations: [{ questionTurn: 1, met: null }],
+    venueConfirmations: [{ questionTurn: 1, questionNumber: 1, met: null }],
   });
   const lookup = t.mock.fn(async (_request: TurnContext['request']) => ({ games: [] }));
   const { state } = await resolveTurn(message, {
@@ -129,14 +131,14 @@ test('withdrawing a group fact removes it from the catalog request and keeps the
   const checked = lookup.mock.calls[0].arguments[0];
   assert.equal(Object.hasOwn(checked, 'participantCount'), false);
   assert.equal(Object.hasOwn(state.request, 'participantCount'), false);
-  assert.equal(state.request.ageYears, 8);
-  assert.equal(state.request.availableMinutes, 10);
+  assert.deepEqual(state.request.ageYears, { min: 8, max: 8 });
+  assert.deepEqual(state.request.availableMinutes, { min: null, max: 10 });
   assert.deepEqual(state.request.availableMaterials, []);
   assert.deepEqual(state.request.preferredFields, ['availableMinutes']);
   assert.equal(checked.venueConditions?.[game.id], undefined);
   assert.equal(state.request.venueConditions?.[game.id], undefined);
   assert.deepEqual(state.history.map(({ user }) => user), [original, confirmed, message]);
-  assert.equal(previous.request.participantCount, 12);
+  assert.deepEqual(previous.request.participantCount, { min: 12, max: 12 });
 });
 
 test('short follow-ups retain context, and mixed questions preserve each available answer', { timeout: 120_000 }, async (t) => {
@@ -150,7 +152,7 @@ test('short follow-ups retain context, and mixed questions preserve each availab
   const confused = 'מה לבדוק?';
   const rulesOnly = 'איך משחקים ב־Four Corners?';
   const confirm = 'כן, ועכשיו 16';
-  const correction = 'בעצם 14';
+  const correction = 'האם Four Corners מתאים גם ל־14?';
   const mixed = 'איך משחקים בראשון, ואיך משלבים ילדים ביישנים?';
   const gameId = 'playworks-four-corners';
   const condition = 'four identifiable corners';
@@ -164,12 +166,12 @@ test('short follow-ups retain context, and mixed questions preserve each availab
   const aboutJoining = 'Include shy children in the game';
   const plans: Record<string, TurnPlan> = {
     [initial]: { ...emptyPlan, intent: recommend, updates: {
-      name: 'Four Corners', environment: 'classroom', participantCount: 12, ageYears: 8, availableMinutes: 10,
+      name: 'Four Corners', environment: 'classroom', participantCount: { min: 12, max: 12 }, ageYears: { min: 8, max: 8 }, availableMinutes: { min: null, max: 10 },
     } },
     [confused]: { ...emptyPlan, intent: { type: 'reply', text: explanation } },
     [rulesOnly]: { ...emptyPlan, intent: { type: 'gameRules', game: { name: 'Four Corners' } } },
-    [confirm]: { ...emptyPlan, intent: recommend, updates: { participantCount: 16 }, venueConfirmations: [{ questionTurn: 1, met: true }] },
-    [correction]: { ...emptyPlan, intent: recommend, updates: { participantCount: 14 } },
+    [confirm]: { ...emptyPlan, intent: recommend, updates: { participantCount: { min: 16, max: 16 } }, venueConfirmations: [{ questionTurn: 1, questionNumber: 1, met: true }] },
+    [correction]: { ...emptyPlan, intent: recommend, updates: { name: 'Four Corners', participantCount: { min: 14, max: 14 } } },
     [mixed]: { ...emptyPlan, intent: { type: 'gameRules', game: { activityId: gameId }, guidanceQuery: aboutJoining } },
     'איך משחקים בו, ואיך עוזרים למשתתף חדש?': { ...emptyPlan, intent: { type: 'gameRules', game: null, guidanceQuery: 'Help a newcomer join' } },
     'איך משחקים בשלישי, ואיך מסבירים לילד חדש?': {
@@ -179,8 +181,8 @@ test('short follow-ups retain context, and mixed questions preserve each availab
       ...emptyPlan, intent: { type: 'gameRules', game: { name: 'Octopus' }, guidanceQuery: 'Help shy children join' },
     },
     'עברנו לכיתה אחרת': { ...emptyPlan, updates: { venueChanged: true }, intent: { type: 'reply', text: 'We are considering the new classroom.' } },
-    'כן לשאלה על הכיתה הקודמת': { ...emptyPlan, intent: recommend, venueConfirmations: [{ questionTurn: 1, met: true }] },
-    'בעצם 88': { ...emptyPlan, intent: recommend, updates: { participantCount: 88 } },
+    'כן לשאלה על הכיתה הקודמת': { ...emptyPlan, intent: recommend, venueConfirmations: [{ questionTurn: 1, questionNumber: 1, met: true }] },
+    'בעצם 88': { ...emptyPlan, intent: recommend, updates: { participantCount: { min: 88, max: 88 } } },
     'איך מלמדים לחכות לתור?': { ...emptyPlan, intent: { type: 'guidance', query: 'taking turns' } },
     'מה החוקים של Four Corners, ואיך מנחים?': {
       ...emptyPlan, intent: { type: 'gameRules', game: { name: 'Four Corners' }, guidanceQuery: 'offline' },
@@ -203,7 +205,7 @@ test('short follow-ups retain context, and mixed questions preserve each availab
     return plan;
   });
   const ideas = t.mock.fn(async (...args: Parameters<typeof findGameIdeas>) => {
-    if (args[0].participantCount === 88) throw new Error('Catalog unavailable');
+    if (args[0].participantCount?.min === 88) throw new Error('Catalog unavailable');
     return findGameIdeas(...args);
   });
   const rules = t.mock.fn(async (game: Parameters<typeof findGameRules>[0]) => {
@@ -277,11 +279,11 @@ test('short follow-ups retain context, and mixed questions preserve each availab
         [initial, venueQuestion], [confused, explanation], [rulesOnly, `Four Corners\n${rulesReply.games[0].instructions}`],
       ]);
       const confirmedFacts = ideas.mock.calls[1].arguments[0];
-      assert.equal(confirmedFacts.participantCount, 16);
+      assert.deepEqual(confirmedFacts.participantCount, { min: 16, max: 16 });
       assert.deepEqual(confirmedFacts.venueConditions, { [gameId]: { [condition]: true } });
 
       assert.deepEqual(await reply(correction), match.reply);
-      assert.deepEqual(ideas.mock.calls[2].arguments[0], { ...confirmedFacts, participantCount: 14 });
+      assert.deepEqual(ideas.mock.calls[2].arguments[0], { ...confirmedFacts, participantCount: { min: 14, max: 14 } });
       assert.deepEqual(await reply(mixed), { answer: guideAnswer, games: rulesReply.games });
       assert.deepEqual(rules.mock.calls[1].arguments, [{ activityId: gameId }]);
       assert.deepEqual(retrieve.mock.calls.map(({ arguments: args }) => args), [[aboutJoining]]);
@@ -304,7 +306,7 @@ test('short follow-ups retain context, and mixed questions preserve each availab
 
       await assert.rejects(send('בעצם 88'));
       assert.equal(await answer('איך מלמדים לחכות לתור?'), guideAnswer);
-      assert.equal(input('איך מלמדים לחכות לתור?').request.participantCount, 14);
+      assert.deepEqual(input('איך מלמדים לחכות לתור?').request.participantCount, { min: 14, max: 14 });
       assert.ok(input('איך מלמדים לחכות לתור?').history.every(({ user }) => user !== 'בעצם 88'));
 
       const holding = send('רק רגע');

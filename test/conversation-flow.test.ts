@@ -11,7 +11,7 @@ test('short Hebrew turns keep the latest game order, group details and prioritie
   const priorities = 'בלי הדחות, עדיף עם תנועה';
   const rules = 'איך משחקים בראשון?';
   const correction = 'בעצם 16';
-  const facts = { participantCount: 12, ageYears: 8, environment: 'classroom', availableMinutes: 10, availableMaterials: [] };
+  const facts = { participantCount: { min: 12, max: 12 }, ageYears: { min: 8, max: 8 }, environment: 'classroom', availableMinutes: { min: null, max: 10 }, availableMaterials: [] };
   const objectives = [
     { userWording: 'בלי הדחות', description: 'Everyone keeps playing', priority: 'required', searchTerms: ['everyone plays'] },
     { userWording: 'עם תנועה', description: 'Include movement', priority: 'preferred', searchTerms: ['movement'] },
@@ -32,7 +32,7 @@ test('short Hebrew turns keep the latest game order, group details and prioritie
     [group, { updates: facts, intent: { ...recommend, objectives: [] } }],
     [priorities, { updates: {}, intent: { ...recommend, objectives } }],
     [rules, { updates: {}, intent: { type: 'gameRules', game: { activityId: mirrorMoves.id } } }],
-    [correction, { updates: { participantCount: 16 }, intent: { ...recommend, objectives } }],
+    [correction, { updates: { participantCount: { min: 16, max: 16 } }, intent: { ...recommend, objectives } }],
   ]);
 
   const originalKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
@@ -83,7 +83,7 @@ test('short Hebrew turns keep the latest game order, group details and prioritie
   assert.equal(search.mock.callCount(), 3);
   const refinedRequest = search.mock.calls[1].arguments[0];
   assert.deepEqual(refinedRequest.objectives, objectives);
-  assert.deepEqual(search.mock.calls[2].arguments[0], { ...refinedRequest, participantCount: 16 });
+  assert.deepEqual(search.mock.calls[2].arguments[0], { ...refinedRequest, participantCount: { min: 16, max: 16 } });
   assert.match(corrected.state.history.at(-1)?.assistant ?? '', /Include movement/);
   assert.deepEqual(corrected.state.history.map(({ user }) => user), [group, priorities, rules, correction]);
 });
@@ -101,9 +101,9 @@ test('an age-14 classroom request explains the missing group size and then sugge
     const { contents } = JSON.parse(String(options?.body));
     const { message, catalogReferences } = JSON.parse(contents.at(-1).parts[0].text);
     const plan = message === original
-      ? { updates: { ageYears: 14, environment: 'classroom' }, intent: recommend }
+      ? { updates: { ageYears: { min: 14, max: 14 }, environment: 'classroom' }, intent: recommend }
       : message === '20 students'
-        ? { updates: { participantCount: 20 }, intent: recommend }
+        ? { updates: { participantCount: { min: 20, max: 20 } }, intent: recommend }
         : { updates: {}, intent: { type: 'explainSearch' } };
     if (plan.intent.type === 'explainSearch') {
       assert.match(catalogReferences.at(-1).searchExplanation, /number of players/i);
@@ -120,7 +120,8 @@ test('an age-14 classroom request explains the missing group size and then sugge
   const dependencies = { interpretMessage, findGameIdeas: search, findGameRules, findGuidance: async () => [] };
 
   const first = await resolveTurn(original, dependencies);
-  assert.deepEqual(first.reply, { answer: 'How many children will play?', games: [] });
+  assert.match(first.reply.answer, /^How many children will play\?/);
+  assert.deepEqual(first.reply.games, []);
   const why = await resolveTurn('why?', dependencies, first.state);
   const missing = await resolveTurn('what missing?', dependencies, why.state);
   for (const { reply } of [why, missing]) assert.match(reply.answer, /number of players.*documented size/i);

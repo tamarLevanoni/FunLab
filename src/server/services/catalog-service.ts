@@ -14,11 +14,9 @@ export type CatalogGame = {
 
 export type CatalogResult = {
   games: CatalogGame[];
-  clarification?: { field: 'participantCount' }
-    | { field: 'availableMaterials'; materials: string[] }
-    | { field: 'venueCondition'; venue: VenueRequirement };
+  clarifications?: { participantCount: boolean; materials: string[]; venue: VenueRequirement[]; review: ClarificationReview };
   namedGameIssue?: NamedGameIssue;
-  noMatchReason?: { type: 'groupFit'; name: string; reason: string } | { type: 'ruleEvidence' };
+  noMatchReason?: { type: 'groupFit'; name: string; reason: string } | { type: 'ruleEvidence' | 'noMoreGames' };
   guidance?: GuidanceResult;
 };
 
@@ -28,9 +26,15 @@ type NamedGameIssue =
   | { type: 'not_found' | 'ambiguous'; name: string };
 type Candidate = z.infer<typeof candidateOutput>['candidates'][number];
 type Objective = z.infer<typeof gameObjective> & { userWording?: string };
+type RuleEvidence = { activityId: string; objectiveIndex: number; excerpt: string };
+export type ClarificationReview = {
+  objectives: Pick<Objective, 'description' | 'priority' | 'userWording'>[];
+  evidence: RuleEvidence[];
+};
 
 const requestCandidateLimit = 20;
 const guideCandidateLimit = 4;
+const clarificationCandidateLimit = 3;
 const objectiveEvidenceSchema = z.strictObject({
   matches: z.array(z.strictObject({
     gameNumber: z.number().int().positive(),
@@ -89,13 +93,31 @@ async function requestObjectiveMatches(candidates: Candidate[], objectives: Obje
   return matches;
 }
 
-async function reviewObjectives(candidates: Candidate[], objectives: Objective[], requestMatches: typeof requestObjectiveMatches) {
+async function reviewObjectives(
+  candidates: Candidate[],
+  objectives: Objective[],
+  requestMatches: typeof requestObjectiveMatches,
+  previousEvidence: RuleEvidence[],
+  reviewGuide = false,
+) {
   const supported = new Map<string, Map<number, string>>();
-  if (!candidates.length || !objectives.length) return supported;
+  for (const { activityId, objectiveIndex, excerpt } of previousEvidence) {
+    const candidate = candidates.find(({ activity }) => activity.id === activityId);
+    if (!candidate?.activity.instructions.replace(/\s+/g, ' ').includes(excerpt)) continue;
+    const verified = supported.get(activityId) ?? new Map<number, string>();
+    verified.set(objectiveIndex, excerpt);
+    supported.set(activityId, verified);
+  }
 
-  const matches = await requestMatches(candidates, objectives);
+  const needsReview = reviewGuide ? candidates : candidates.filter(({ activity }) => {
+    const verified = supported.get(activity.id);
+    return !verified || objectives.some(({ priority }, index) => priority === 'required' && !verified.has(index));
+  });
+  if (!needsReview.length || !objectives.length) return supported;
+
+  const matches = await requestMatches(needsReview, objectives);
   for (const { gameNumber, objectiveNumber, evidence } of matches) {
-    const candidate = candidates[gameNumber - 1];
+    const candidate = needsReview[gameNumber - 1];
     const objective = objectives[objectiveNumber - 1];
     const excerpt = evidence.replace(/\s+/g, ' ');
     if (!candidate || !objective
@@ -113,6 +135,7 @@ export async function reviewRankedCandidates(
   objectives: Objective[],
   guideObjective?: Objective,
   requestMatches = requestObjectiveMatches,
+  previousEvidence: RuleEvidence[] = [],
 ) {
   const requestCandidates = objectives.length || guideObjective
     ? candidates.slice(0, requestCandidateLimit)
@@ -128,9 +151,9 @@ export async function reviewRankedCandidates(
   const candidatesToReview = [...requestCandidates, ...guideCandidates];
   const objectivesToReview = guideObjective ? [...objectives, guideObjective] : objectives;
 
-  const evidence = await reviewObjectives(candidatesToReview, objectivesToReview, requestMatches).catch((error) => {
+  const evidence = await reviewObjectives(candidatesToReview, objectivesToReview, requestMatches, previousEvidence, Boolean(guideObjective)).catch((error) => {
     if (!guideObjective) throw error;
-    return reviewObjectives(requestCandidates, objectives, requestMatches);
+    return reviewObjectives(requestCandidates, objectives, requestMatches, previousEvidence);
   });
 
   const matches = candidatesToReview.flatMap((candidate, candidateIndex) => {
@@ -142,7 +165,8 @@ export async function reviewRankedCandidates(
     if (candidateIndex >= requestCandidates.length && !guideEvidence) return [];
 
     const unmetPreferences = [...candidate.unmetPreferences, ...missed.map(({ description }) => description)];
-    return [{ ...candidate, unmetPreferences, guideEvidence }];
+    const ruleEvidence = [...(excerpts ?? [])].map(([objectiveIndex, excerpt]) => ({ activityId: candidate.activity.id, objectiveIndex, excerpt }));
+    return [{ ...candidate, unmetPreferences, guideEvidence, ruleEvidence }];
   });
   return matches.sort((left, right) => left.unmetPreferences.length - right.unmetPreferences.length
     || Number(Boolean(right.guideEvidence)) - Number(Boolean(left.guideEvidence)));
@@ -152,10 +176,12 @@ export async function reviewRankedCandidates(
 export async function findGameIdeas(
   { name, objectives = [], preferredFields, venueConditions, ...constraints }: ActivityRequest,
   guideQuery?: string,
+  { previousReview, excludeActivityIds = [] }: { previousReview?: ClarificationReview | null; excludeActivityIds?: string[] } = {},
 ): Promise<CatalogResult> {
   const [catalog, retrieval] = await Promise.allSettled([
     withCatalogClient((client) => callCatalogTool(client, 'find_activity_candidates', {
       name,
+      excludeActivityIds,
       preferredFields,
       venueConditions,
       constraints,
@@ -177,16 +203,23 @@ export async function findGameIdeas(
     ? retrieval.status === 'rejected' ? 'unavailable' : passages[0] ?? 'insufficient'
     : undefined;
 
+  const reviewedObjectives = objectives.map(({ description, priority, userWording }) => ({ description, priority, userWording }));
+  const previousEvidence = JSON.stringify(previousReview?.objectives) === JSON.stringify(reviewedObjectives)
+    ? previousReview?.evidence ?? []
+    : [];
+  const reviewedGames = new Set(previousEvidence.map(({ activityId }) => activityId));
   const scored = candidates.map((candidate) => ({ candidate, score: retrievalScore(candidate, objectives, !name) }));
-  scored.sort((left, right) => right.score - left.score
+  scored.sort((left, right) =>
+    Number(reviewedGames.has(right.candidate.activity.id)) - Number(reviewedGames.has(left.candidate.activity.id))
+    || right.score - left.score
     || left.candidate.unmetPreferences.length - right.candidate.unmetPreferences.length
     || Number(left.candidate.activity.materials === null) - Number(right.candidate.activity.materials === null)
     || left.candidate.activity.name.localeCompare(right.candidate.activity.name, 'en'));
   const ranked = scored.map(({ candidate }) => candidate);
-  const confirmed = ranked.filter(({ clarification }) => !clarification);
-  const conditional = ranked.filter(({ clarification }) => clarification);
+  const confirmed = ranked.filter(({ clarifications }) => !clarifications);
+  const conditional = ranked.filter(({ clarifications }) => clarifications);
 
-  const matches = await reviewRankedCandidates(confirmed, objectives, guideObjective);
+  const matches = await reviewRankedCandidates(confirmed, objectives, guideObjective, requestObjectiveMatches, previousEvidence);
   if (matches.length) {
     const best = matches[0].unmetPreferences.length;
     const games = matches.filter(({ unmetPreferences }) => unmetPreferences.length === best).slice(0, 3);
@@ -196,18 +229,19 @@ export async function findGameIdeas(
     };
   }
 
-  const [closest] = await reviewRankedCandidates(conditional, objectives);
-  if (closest?.clarification?.field === 'venueCondition') {
-    const { condition } = closest.clarification;
-    const { id, name } = closest.activity;
-    return { games: [], guidance, clarification: {
-      field: 'venueCondition', venue: { game: { id, name }, condition },
-    } };
+  const alternatives = await reviewRankedCandidates(conditional, objectives, undefined, requestObjectiveMatches, previousEvidence);
+  if (alternatives.length) {
+    const best = alternatives[0].unmetPreferences.length;
+    const comparable = alternatives.filter(({ unmetPreferences }) => unmetPreferences.length === best);
+    const fewestChecks = Math.min(...comparable.map(clarificationCount));
+    const leading = comparable.filter((candidate) => clarificationCount(candidate) === fewestChecks).slice(0, clarificationCandidateLimit);
+    const review = { objectives: reviewedObjectives, evidence: leading.flatMap(({ ruleEvidence }) => ruleEvidence) };
+    return { games: [], guidance, clarifications: { ...collectClarifications(leading), review } };
   }
-  if (closest?.clarification) return { games: [], guidance, clarification: closest.clarification };
 
   const namedGameIssue = explainNamedGame(namedGame, objectives);
   if (namedGameIssue) return { games: [], guidance, namedGameIssue };
+  if (!name && excludeActivityIds.length) return { games: [], guidance, noMatchReason: { type: 'noMoreGames' } };
 
   if (candidates.length && objectives.some(({ priority }) => priority === 'required')) {
     return { games: [], guidance, noMatchReason: { type: 'ruleEvidence' } };
@@ -215,6 +249,28 @@ export async function findGameIdeas(
   return { games: [], guidance, noMatchReason: rejectionExample && {
     type: 'groupFit', name: rejectionExample.name, reason: rejectionExample.blocker.reason,
   } };
+}
+
+function clarificationCount({ clarifications }: Candidate) {
+  if (!clarifications) return 0;
+  return Number(clarifications.participantCount) + clarifications.venueConditions.length + Number(clarifications.materials.length > 0);
+}
+
+function collectClarifications(candidates: Candidate[]): Omit<NonNullable<CatalogResult['clarifications']>, 'review'> {
+  let participantCount = false;
+  const materials = new Set<string>();
+  const venue = new Map<string, VenueRequirement>();
+  for (const { activity: { id, name }, clarifications } of candidates) {
+    if (!clarifications) continue;
+    participantCount ||= clarifications.participantCount;
+    for (const item of clarifications.materials) materials.add(item);
+    for (const condition of clarifications.venueConditions) {
+      const existing = venue.get(condition);
+      if (existing) existing.games.push({ id, name });
+      else venue.set(condition, { condition, games: [{ id, name }] });
+    }
+  }
+  return { participantCount, materials: [...materials], venue: [...venue.values()] };
 }
 
 function explainNamedGame(

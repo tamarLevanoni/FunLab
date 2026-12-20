@@ -16,6 +16,9 @@ const gradeRange = z.strictObject({ min: grade.nullable(), max: grade.nullable()
     && (min === null || max === null || grades.indexOf(min) <= grades.indexOf(max)),
   'Give at least one grade bound, in school order.',
 );
+const ageRange = numberRange(nonnegative);
+const countRange = numberRange(z.number().int().positive());
+const minuteRange = numberRange(nonnegative);
 
 const venue = z.enum(['classroom', 'indoor', 'parlor', 'outdoor', 'playground', 'gymnasium', 'seashore']);
 const requestedVenue = z.union([venue, z.strictObject({ other: label })])
@@ -32,10 +35,10 @@ export const activitySchema = z.strictObject({
   name: label,
   instructions: label,
   tags: labels,
-  recommendedAge: numberRange(nonnegative).nullable(),
+  recommendedAge: ageRange.nullable(),
   recommendedGrades: gradeRange.nullable(),
-  participantCount: numberRange(z.number().int().positive()).nullable(),
-  durationMinutes: numberRange(nonnegative).nullable(),
+  participantCount: countRange.nullable(),
+  durationMinutes: minuteRange.nullable(),
   materials: z.array(material).nullable(),
   environments: z.array(venue).nullable(),
   constraints: labels.nullable(),
@@ -62,10 +65,10 @@ export const detailsOutput = z.strictObject({
 
 // Omitted constraint fields mean the group has not provided that information.
 const constraints = z.strictObject({
-  ageYears: z.number().nonnegative().optional().describe('Known age in years.'),
-  grade: grade.optional().describe('Known school grade. Use catalog labels such as Pre-K and K.'),
-  participantCount: z.number().int().positive().optional(),
-  availableMinutes: z.number().nonnegative().optional().describe('Maximum time available for play.'),
+  ageYears: ageRange.optional().describe('Youngest and oldest participant, in years.'),
+  grade: gradeRange.optional().describe('Lowest and highest school grade. Use catalog labels such as Pre-K and K.'),
+  participantCount: countRange.optional().describe('Smallest and largest group size to accommodate.'),
+  availableMinutes: minuteRange.optional().describe('Play duration window. Max is the time limit. Min is the minimum desired play duration, or null if unspecified.'),
   availableMaterials: labels.optional().describe('Confirmed available equipment. An empty list means none.'),
   environment: requestedVenue.optional(),
   venueConditions: z.record(label, z.boolean()).optional()
@@ -107,6 +110,7 @@ export const userGameObjective = gameObjective.extend({ userWording: label });
 
 export const candidateInput = searchInput.pick({ name: true }).extend({
   constraints: constraints.omit({ venueConditions: true }),
+  excludeActivityIds: labels.optional(),
   preferredFields: z.array(preferenceField).optional(),
   venueConditions: z.record(label, z.record(label, z.boolean())).optional(),
 });
@@ -115,11 +119,11 @@ export const candidateOutput = z.strictObject({
   candidates: z.array(z.strictObject({
     activity: activitySchema,
     unmetPreferences: labels,
-    clarification: z.union([
-      z.strictObject({ field: z.literal('venueCondition'), condition: label }),
-      z.strictObject({ field: z.literal('participantCount') }),
-      z.strictObject({ field: z.literal('availableMaterials'), materials: labels.min(1) }),
-    ]).optional(),
+    clarifications: z.strictObject({
+      participantCount: z.boolean(),
+      venueConditions: labels,
+      materials: labels,
+    }).optional(),
   })),
   namedGame: z.discriminatedUnion('status', [
     z.strictObject({ status: z.literal('found'), name: label, blocker: checkSchema.optional() }),

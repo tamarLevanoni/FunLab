@@ -6,7 +6,7 @@ import type { candidateInput, candidateOutput, checkInput, checkOutput, detailsI
 
 type Fit = Pick<Check, 'status' | 'reason'>;
 type Bound = number | Grade;
-type Range<T> = { min: T | null; max: T | null } | null;
+type Range<T> = { min: T | null; max: T | null };
 type Candidate = z.infer<typeof candidateOutput>['candidates'][number];
 const catalogSchema = z.array(activitySchema).min(1);
 
@@ -60,34 +60,41 @@ function order(value: Bound): number {
   return typeof value === 'number' ? value : grades.indexOf(value);
 }
 
-function checkRange<T extends Bound>(range: Range<T>, value: T, label: string): Fit {
+function checkRange<T extends Bound>(range: Range<T> | null, requested: Range<T>, label: string): Fit {
   if (range === null) return { status: 'unknown', reason: `The catalog does not document a ${label} range.` };
-  if (range.min !== null && order(value) < order(range.min)) {
-    return { status: 'conflicting', reason: `${value} is below the documented ${label} minimum of ${range.min}.` };
+  const lowestKnown = requested.min ?? requested.max;
+  const highestKnown = requested.max ?? requested.min;
+  if (range.min !== null && lowestKnown !== null && order(lowestKnown) < order(range.min)) {
+    return { status: 'conflicting', reason: `${lowestKnown} is below the documented ${label} minimum of ${range.min}.` };
   }
-  if (range.max !== null && order(value) > order(range.max)) {
-    return { status: 'conflicting', reason: `${value} exceeds the documented ${label} maximum of ${range.max}.` };
+  if (range.max !== null && highestKnown !== null && order(highestKnown) > order(range.max)) {
+    return { status: 'conflicting', reason: `${highestKnown} exceeds the documented ${label} maximum of ${range.max}.` };
   }
-  if (range.min === null) return { status: 'supported', reason: `${value} is within the documented ${label} maximum of ${range.max}.` };
-  if (range.max === null) return { status: 'supported', reason: `${value} meets the documented ${label} minimum of ${range.min}.` };
-  return { status: 'supported', reason: `${value} is within the documented range of ${range.min} to ${range.max}.` };
+  if ((requested.min === null && range.min !== null) || (requested.max === null && range.max !== null)) {
+    return { status: 'unknown', reason: `The documented ${label} range has a limit on the open end of the group’s range.` };
+  }
+  return { status: 'supported', reason: `The documented ${label} range covers the group’s range.` };
 }
 
-function checkDuration(range: Activity['durationMinutes'], minutes: number): Fit {
-  const min = range?.min;
-  const max = range?.max;
-  if (min != null && minutes < min) {
+function checkDuration(range: Activity['durationMinutes'], { min: shortest, max: limit }: Range<number>): Fit {
+  const min = range?.min ?? null;
+  const max = range?.max ?? null;
+  if (min !== null && limit !== null && limit < min) {
     return { status: 'conflicting', reason: `The activity requires at least ${min} minutes of play.` };
   }
-  if (max != null && minutes >= max) {
+  if (max !== null && shortest !== null && max < shortest) {
+    return { status: 'conflicting', reason: `The activity is documented to take at most ${max} minutes.` };
+  }
+  if (min !== null && max !== null) {
+    return { status: 'supported', reason: `The documented ${min}–${max} minute range fits the requested play window.` };
+  }
+  if (shortest === null && max !== null && limit !== null && max <= limit) {
     return { status: 'supported', reason: `The documented activity takes up to ${max} minutes.` };
   }
-  if (min != null && max != null) {
-    return { status: 'supported', reason: `${minutes} minutes is within the documented ${min}–${max} minute range.` };
+  if (limit === null && min !== null && shortest !== null && min >= shortest) {
+    return { status: 'supported', reason: `The documented activity takes at least ${min} minutes.` };
   }
-  const documented = max == null ? 'The catalog does not give a maximum play time'
-    : `The game can take up to ${max} minutes`;
-  return { status: 'unknown', reason: `${documented}, so I cannot confirm it fits in ${minutes} minutes.` };
+  return { status: 'unknown', reason: 'The catalog does not give enough information to confirm the requested play window.' };
 }
 
 function requiredMaterials(materials: NonNullable<Activity['materials']>) {
@@ -203,8 +210,8 @@ function evaluateActivityConstraints(
 }
 
 const preferenceLabels: Record<string, string> = {
-  ageYears: 'the preferred age',
-  grade: 'the preferred grade',
+  ageYears: 'the preferred age range',
+  grade: 'the preferred grade range',
   participantCount: 'the preferred group size',
   availableMinutes: 'the preferred duration',
   availableMaterials: 'the equipment preference',
@@ -215,9 +222,10 @@ const preferenceLabels: Record<string, string> = {
 // Check the full catalog before narrowing the list. Ask about a game only if the group can resolve its outstanding checks.
 export function findActivityCandidates(
   catalog: Activity[],
-  { name, constraints, preferredFields = [], venueConditions }: z.infer<typeof candidateInput>,
+  { name, constraints, excludeActivityIds, preferredFields = [], venueConditions }: z.infer<typeof candidateInput>,
 ): z.infer<typeof candidateOutput> {
   const preferred = new Set<string>(preferredFields.map((field) => field === 'accessibilityNeeds' ? 'accessibilityNeed' : field));
+  const excluded = new Set(name ? undefined : excludeActivityIds);
   const activities = name ? activitiesByName(catalog, name) : catalog;
   const candidates: Candidate[] = [];
   let namedGame: z.infer<typeof candidateOutput>['namedGame'];
@@ -228,6 +236,7 @@ export function findActivityCandidates(
       : { status: activities.length ? 'ambiguous' : 'not_found', name };
   }
   for (const activity of activities) {
+    if (excluded.has(activity.id)) continue;
     const fit = checkCandidate(activity, {
       ...constraints,
       venueConditions: venueConditions?.[activity.id],
@@ -261,18 +270,17 @@ function checkCandidate(
   ];
   if (blockers.length) return { blockers };
 
-  const venueCondition = unknown[0]?.condition;
-  let clarification: Candidate['clarification'];
-  if (constraints.participantCount === undefined && activity.participantCount && !preferred.has('participantCount')) {
-    clarification = { field: 'participantCount' };
-  } else if (venueCondition) {
-    clarification = { field: 'venueCondition', condition: venueCondition };
-  } else if (constraints.availableMaterials === undefined && activity.materials && !preferred.has('availableMaterials')) {
-    const materials = requiredMaterials(activity.materials).map(({ label }) => label);
-    if (materials.length) clarification = { field: 'availableMaterials', materials };
-  }
+  const participantCount = constraints.participantCount === undefined
+    && activity.participantCount !== null && !preferred.has('participantCount');
+  const venueConditions = unknown.flatMap(({ condition }) => condition ? [condition] : []);
+  const materials = constraints.availableMaterials === undefined && activity.materials && !preferred.has('availableMaterials')
+    ? requiredMaterials(activity.materials).map(({ label }) => label)
+    : [];
+  const clarifications = participantCount || venueConditions.length || materials.length
+    ? { participantCount, venueConditions, materials }
+    : undefined;
 
   const unmetPreferences = [...new Set(checks.filter(({ field, status }) => preferred.has(field) && status !== 'supported')
     .map(({ field, condition }) => condition ?? preferenceLabels[field]))];
-  return { candidate: { activity, unmetPreferences, clarification } };
+  return { candidate: { activity, unmetPreferences, clarifications } };
 }

@@ -7,10 +7,10 @@ import { findGameIdeas } from '../src/server/services/catalog-service';
 loadEnvConfig(process.cwd(), true);
 
 const request: ActivityRequest = {
-  ageYears: 7,
-  participantCount: 12,
+  ageYears: { min: 7, max: 7 },
+  participantCount: { min: 12, max: 12 },
   environment: 'indoor',
-  availableMinutes: 20,
+  availableMinutes: { min: null, max: 20 },
   availableMaterials: [],
   venueConditions: { 'playworks-four-corners': { 'four identifiable corners': true } },
 };
@@ -39,7 +39,7 @@ test('a guide recommendation about pairs moves a verified pairing game to the to
 });
 
 test('the same guide recommendation cannot override a required time limit', async () => {
-  const result = await findGameIdeas({ ...request, availableMinutes: 10 }, guideQuery);
+  const result = await findGameIdeas({ ...request, availableMinutes: { min: null, max: 10 } }, guideQuery);
   assertPairingGuidance(result.guidance);
   assert.ok(result.games.length);
   assert.ok(result.games.every(({ activity }) => activity.id !== pairingGame));

@@ -1,5 +1,6 @@
 import type { ModelMessage } from 'ai';
 import type { z } from 'zod';
+import type { ClarificationReview } from '../services/catalog-service';
 import type { checkInput, preferenceField, userGameObjective } from '../tools/catalog-schema';
 
 // Keep the group's constraints across turns and scope venue answers by activity ID.
@@ -11,13 +12,14 @@ export type ActivityRequest = Omit<z.infer<typeof checkInput>['constraints'], 'v
 };
 
 export type GameReference = { id: string; name: string };
-export type VenueRequirement = { game: GameReference; condition: string };
+export type VenueRequirement = { games: GameReference[]; condition: string };
 
 export type ConversationTurn = {
   user: string;
   assistant: string;
   games?: GameReference[];
-  venueQuestion?: VenueRequirement & { venueRevision: number };
+  venueQuestions?: { venueRevision: number; requirements: VenueRequirement[] };
+  clarificationReview?: ClarificationReview | null;
   searchExplanation?: string | null;
 };
 
@@ -31,8 +33,8 @@ export type TurnContext = ChatState & { message: string };
 
 export function conversationMessages({ message, request, history, venueRevision }: TurnContext): ModelMessage[] {
   const messages: ModelMessage[] = [];
-  const catalogReferences = history.flatMap(({ games, venueQuestion, searchExplanation }, index) => games || venueQuestion || searchExplanation
-    ? [{ turn: index + 1, games, venueQuestion, searchExplanation: searchExplanation ?? undefined }]
+  const catalogReferences = history.flatMap(({ games, venueQuestions, searchExplanation }, index) => games || venueQuestions || searchExplanation
+    ? [{ turn: index + 1, games, venueQuestions, searchExplanation: searchExplanation ?? undefined }]
     : []);
   for (const { user, assistant } of history) {
     messages.push({ role: 'user', content: user }, { role: 'assistant', content: assistant });

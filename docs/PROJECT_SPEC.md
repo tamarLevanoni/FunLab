@@ -15,19 +15,21 @@ The interface and source materials are in English. Direct conversational replies
 
 ## How FunLab checks fit
 
-FunLab checks the group’s requirements against the [activity catalog](../data/catalog/activities.json). A stated minimum or maximum is enough to check an open age, grade, or group-size range. If the user supplies both age and grade, FunLab checks the measures the source documents. A preference by itself cannot satisfy a required audience check. The catalog currently lacks the structured data needed to verify accessibility needs.
+FunLab checks the group’s requirements against the [activity catalog](../data/catalog/activities.json). It stores ages, grades, and group size as minimum and maximum bounds. An exact value uses the same bound twice, and a missing bound on an open range is stored as `null`. The documented range must cover the group’s range. For children aged 8, 6, and 4, a game with a minimum age of 7 is ineligible. If the user supplies both age and grade, FunLab checks the measures the source documents. A preference by itself cannot satisfy a required audience check. The catalog currently lacks the structured data needed to verify accessibility needs.
 
-Time within a documented play range counts as a fit. With 8 minutes, a game documented at 5–10 minutes is eligible if its other requirements are met.
+A time budget sets the maximum play duration. The requested time window can also specify a minimum play duration. A game documented at 5–10 minutes fits an 8-minute budget or a requested duration of 8–12 minutes.
 
 For each required goal or play mechanic, FunLab checks for a supporting passage in the game’s rules. Open searches also consider related wording for common play formats. When rules need review, FunLab keeps up to 20 games ranked by the request and can add up to four more based on a playable feature from a guide. The game’s rules must support that feature for the guide to bring it into the results or move it up. FunLab ranks confirmed games by the user’s preferences, flags preferences it could not verify, and uses verified guide support to break ties.
 
 FunLab checks the setting against a fixed set of catalog labels. A venue named by a source applies to that setting. It accepts any documented equipment alternative and skips optional items when checking fit.
 
-If a plausible match depends on the group size, equipment, or a venue requirement the user can confirm, FunLab asks one focused question. When it cannot confirm a match, the reply can include a catalog constraint that blocked a candidate or identify missing support in the rules. A follow-up asking why can use the saved explanation without running the search again. Submitting a request for a custom activity is a planned feature.
+If no game is ready to recommend, FunLab groups the missing details for up to three equally suitable candidates with the fewest outstanding checks. Multiple venue checks are numbered, so the user can answer individually or confirm all at once. FunLab reuses verified rule quotes after clarification when the objectives stay the same and the quotes still appear in the rules. When FunLab cannot confirm a match, the reply can identify a catalog constraint or missing support in the rules. A follow-up asking why can use the saved explanation without running the search again. Submitting a request for a custom activity is a planned feature.
 
 ## How follow-ups work
 
 FunLab keeps the current group details and earlier messages in the same conversation. Corrections take effect on the next check, and other details carry forward. A withdrawn detail is removed from the current group facts, and the earlier messages stay in the transcript. Users can ask what an earlier question means, refer to a previous suggestion, or confirm a venue requirement after discussing something else. FunLab asks for clarification when the reference is ambiguous. A venue confirmation applies to the game and location it was given for. Moving to a new location clears those confirmations.
+
+Open searches exclude game cards already shown in the conversation. A direct request about a specific game can show it again. If the catalog has no additional verified matches, FunLab says so.
 
 Retrying the same submission returns its saved reply if it already completed. A new submission can intentionally repeat the same words.
 

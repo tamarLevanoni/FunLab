@@ -13,6 +13,7 @@ export type CatalogAnswer =
 const answerText = {
   matches: 'These games fit the details you provided.',
   noMatch: 'I couldn’t verify a match in the catalog.',
+  noMoreGames: 'I couldn’t verify any more games that fit the details you provided.',
   countQuestion: 'How many children will play?',
   countExplanation: 'I need the number of players to check whether the group fits the documented size limit.',
   ruleEvidence: 'I couldn’t verify the required goal or way of playing in the rules I checked.',
@@ -58,32 +59,47 @@ export function formatSourcedReply(
   catalog: CatalogAnswer | undefined,
   guidance: GuidanceResult | undefined,
   venueRevision: number,
-): ChatReply & Pick<ConversationTurn, 'venueQuestion' | 'searchExplanation'> {
+): ChatReply & Pick<ConversationTurn, 'venueQuestions' | 'clarificationReview' | 'searchExplanation'> {
   const parts = new Set<string>();
-  let venueQuestion: ConversationTurn['venueQuestion'];
+  let venueQuestions: ConversationTurn['venueQuestions'];
+  let clarificationReview: ConversationTurn['clarificationReview'];
   let searchExplanation: ConversationTurn['searchExplanation'];
   let cards: GameCard[] = [];
 
   switch (catalog?.type) {
     case 'recommendations': {
-      const { games, clarification, namedGameIssue, noMatchReason } = catalog.result;
+      const { games, clarifications, namedGameIssue, noMatchReason } = catalog.result;
       searchExplanation = null;
-      if (clarification?.field === 'venueCondition') {
-        parts.add(`${answerText.venueQuestion} ${clarification.venue.condition}`);
-        venueQuestion = { ...clarification.venue, venueRevision };
-      } else if (clarification?.field === 'participantCount') {
-        parts.add(answerText.countQuestion);
-        searchExplanation = answerText.countExplanation;
-      } else if (clarification?.field === 'availableMaterials') {
-        const equipment = clarification.materials.join('; ');
-        parts.add(`Do you have this equipment? ${equipment}`);
-        searchExplanation = `A possible match requires this equipment. ${equipment}`;
+      clarificationReview = clarifications?.review ?? null;
+      if (clarifications) {
+        const { participantCount, materials, venue } = clarifications;
+        if (participantCount) {
+          parts.add(answerText.countQuestion);
+          searchExplanation = answerText.countExplanation;
+        }
+        if (venue.length) {
+          venueQuestions = { venueRevision, requirements: venue };
+          if (venue.length === 1) {
+            parts.add(`${answerText.venueQuestion} ${venue[0].condition}`);
+          } else {
+            const checks = venue.map(({ games, condition }, index) =>
+              `${index + 1}. ${condition} (${games.map(({ name }) => name).join(', ')})`);
+            parts.add(['Can your play area meet all these requirements? If only some apply, tell me which numbers.', ...checks].join('\n'));
+          }
+        }
+        if (materials.length) {
+          const equipment = materials.join(', ');
+          parts.add(`Which of these supplies do you have? ${equipment}`);
+          searchExplanation ??= `I need to check which of these supplies are available. ${equipment}`;
+        }
       } else if (namedGameIssue) {
         searchExplanation = formatNamedGameIssue(namedGameIssue);
         parts.add(searchExplanation);
       } else if (games.length) {
         parts.add(answerText.matches);
         cards = games.map((game) => gameCard(game, false));
+      } else if (noMatchReason?.type === 'noMoreGames') {
+        parts.add(answerText.noMoreGames);
       } else {
         if (noMatchReason?.type === 'groupFit') {
           searchExplanation = `One candidate was ${noMatchReason.name}. ${noMatchReason.reason}`;
@@ -112,5 +128,5 @@ export function formatSourcedReply(
   if (!parts.size && !cards.length && guidanceResults.includes('insufficient')) {
     parts.add(answerText.insufficientGuidance);
   }
-  return { answer: [...parts].join('\n\n'), games: cards, venueQuestion, searchExplanation };
+  return { answer: [...parts].join('\n\n'), games: cards, venueQuestions, clarificationReview, searchExplanation };
 }
