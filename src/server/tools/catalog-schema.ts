@@ -103,6 +103,10 @@ export const candidateOutput = z.strictObject({
       z.strictObject({ field: z.literal('participantCount') }),
     ]).optional(),
   })),
+  namedGame: z.discriminatedUnion('status', [
+    z.strictObject({ status: z.literal('found'), name: label, blocker: checkSchema.optional() }),
+    z.strictObject({ status: z.enum(['not_found', 'ambiguous']), name: label }),
+  ]).optional(),
 });
 
 export type Activity = z.infer<typeof activitySchema>;

@@ -15,9 +15,14 @@ export type CatalogGame = {
 export type CatalogResult = {
   games: CatalogGame[];
   clarification?: { field: 'participantCount' } | { field: 'venueCondition'; venue: VenueRequirement };
+  namedGameIssue?: NamedGameIssue;
   guidance?: GuidanceResult;
 };
 
+type NamedGameIssue =
+  | { type: 'groupFit'; name: string; reason: string }
+  | { type: 'ruleEvidence'; name: string; objective?: string }
+  | { type: 'not_found' | 'ambiguous'; name: string };
 type Candidate = z.infer<typeof candidateOutput>['candidates'][number];
 type Objective = z.infer<typeof gameObjective> & { userWording?: string };
 
@@ -49,15 +54,27 @@ function searchText(text: string) {
   return ` ${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
 }
 
-function retrievalScore({ activity }: Candidate, objectives: Objective[]) {
+const relatedSearchPhrases = [
+  ['take turns', 'taking turns', 'turn taking', 'next player', 'next child', 'one at a time'],
+  ['in pairs', 'pairs', 'pair up', 'partner', 'partners', 'teams of two'],
+  ['cooperate', 'cooperative', 'cooperation', 'work together', 'help each other'],
+  ['get to know each other', 'icebreaker', 'name game', 'learn names', 'introduce themselves'],
+].map((group) => group.map(searchText));
+
+function retrievalScore({ activity }: Candidate, objectives: Objective[], includeRelated = false) {
   if (!objectives.some(({ searchTerms }) => searchTerms.length)) return 0;
 
   const rules = searchText(`${activity.name} ${activity.instructions}`);
   const tags = new Set(activity.tags.map(searchText));
+  const matches = (term: string) => tags.has(term) || rules.includes(term);
   return objectives.reduce((score, objective) => {
     const terms = new Set(objective.searchTerms.map(searchText).filter((term) => term.trim()));
-    const matches = [...terms].filter((term) => tags.has(term) || rules.includes(term)).length;
-    return score + matches * (objective.priority === 'required' ? 2 : 1);
+    const termScore = [...terms].reduce((total, term) => {
+      if (matches(term)) return total + 2;
+      const related = includeRelated ? relatedSearchPhrases.find((group) => group.includes(term)) : undefined;
+      return total + Number(related?.some(matches) ?? false);
+    }, 0);
+    return score + termScore * (objective.priority === 'required' ? 2 : 1);
   }, 0);
 }
 
@@ -144,7 +161,7 @@ export async function findGameIdeas(
   ]);
   if (catalog.status === 'rejected') throw catalog.reason;
 
-  const { candidates } = catalog.value;
+  const { candidates, namedGame } = catalog.value;
   const passages = retrieval.status === 'fulfilled' ? retrieval.value : [];
   const rankingPassage = passages.find(({ criterion }) => criterion !== undefined);
   const criterion = rankingPassage?.criterion;
@@ -157,7 +174,7 @@ export async function findGameIdeas(
     ? retrieval.status === 'rejected' ? 'unavailable' : passages[0] ?? 'insufficient'
     : undefined;
 
-  const scored = candidates.map((candidate) => ({ candidate, score: retrievalScore(candidate, objectives) }));
+  const scored = candidates.map((candidate) => ({ candidate, score: retrievalScore(candidate, objectives, !name) }));
   scored.sort((left, right) => right.score - left.score
     || left.candidate.unmetPreferences.length - right.candidate.unmetPreferences.length
     || left.candidate.activity.name.localeCompare(right.candidate.activity.name, 'en'));
@@ -186,7 +203,22 @@ export async function findGameIdeas(
   if (closest?.clarification?.field === 'participantCount') {
     return { games: [], guidance, clarification: { field: 'participantCount' } };
   }
-  return { games: [], guidance };
+  return { games: [], guidance, namedGameIssue: explainNamedGame(namedGame, objectives) };
+}
+
+function explainNamedGame(
+  game: z.infer<typeof candidateOutput>['namedGame'],
+  objectives: Objective[],
+): NamedGameIssue | undefined {
+  if (!game) return undefined;
+  const { name } = game;
+  if (game.status !== 'found') return { type: game.status, name };
+  if (game.blocker) return { type: 'groupFit', name, reason: game.blocker.reason };
+
+  const required = objectives.filter(({ priority }) => priority === 'required');
+  if (required.length) {
+    return { type: 'ruleEvidence', name, objective: required.length === 1 ? required[0].description : undefined };
+  }
 }
 
 // Resolve the selected game by a known ID, an exact title or a unique partial title.

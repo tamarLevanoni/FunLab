@@ -43,6 +43,21 @@ function formatGuidance(guidance?: GuidanceResult): string | undefined {
   return `${[guideTitle, ...headingPath].join(' / ')}: “${recommendation}”`;
 }
 
+function formatNamedGameIssue(issue: NonNullable<CatalogResult['namedGameIssue']>): string {
+  switch (issue.type) {
+    case 'not_found':
+      return `I could not find a documented game named “${issue.name}”.`;
+    case 'ambiguous':
+      return `Several games match “${issue.name}”. Which game did you mean?`;
+    case 'groupFit':
+      return `${issue.name}. ${issue.reason}`;
+    case 'ruleEvidence':
+      return issue.objective
+        ? `${issue.name}. I could not verify the requirement “${issue.objective}” in the documented rules.`
+        : `${issue.name}. I could not verify every required goal in the documented rules.`;
+  }
+}
+
 export function formatSourcedReply(
   catalog: CatalogAnswer | undefined,
   guidance: GuidanceResult | undefined,
@@ -53,13 +68,13 @@ export function formatSourcedReply(
 
   switch (catalog?.type) {
     case 'recommendations': {
-      const { games, clarification, guidance: rankingGuidance } = catalog.result;
+      const { games, clarification, namedGameIssue, guidance: rankingGuidance } = catalog.result;
       if (clarification?.field === 'venueCondition') {
         parts.add(`${answerText.venueQuestion} ${clarification.venue.condition}`);
         reply.venueQuestion = { ...clarification.venue, venueRevision };
-      } else {
-        parts.add(clarification ? answerText.countQuestion : formatGameIdeas(games));
-      }
+      } else if (clarification) parts.add(answerText.countQuestion);
+      else if (namedGameIssue) parts.add(formatNamedGameIssue(namedGameIssue));
+      else parts.add(formatGameIdeas(games));
       if (games.length) reply.games = games.map(({ activity: { id, name } }) => ({ id, name }));
       const rankingText = formatGuidance(rankingGuidance);
       if (rankingText) parts.add(rankingText);

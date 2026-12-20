@@ -41,6 +41,7 @@ test('a guide recommendation about pairs moves a verified pairing game to the to
 test('the same guide recommendation cannot override a required time limit', async () => {
   const result = await findGameIdeas({ ...request, availableMinutes: 10 }, guideQuery);
   assertPairingGuidance(result.guidance);
-  assert.deepEqual(result.games.map(({ activity }) => activity.id), [fourCorners]);
-  assert.equal(result.games[0].guideEvidence, undefined);
+  assert.ok(result.games.length);
+  assert.ok(result.games.every(({ activity }) => activity.id !== pairingGame));
+  assert.ok(result.games.every(({ activity }) => (activity.durationMinutes?.min ?? activity.durationMinutes?.max ?? Infinity) <= 10));
 });

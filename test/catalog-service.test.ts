@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { resolveTurn } from '../src/server/agent/resolve-turn';
 import { withCatalogClient } from '../src/server/mcp/catalog-mcp';
-import { findGameRules, reviewRankedCandidates } from '../src/server/services/catalog-service';
+import { findGameIdeas, findGameRules, reviewRankedCandidates } from '../src/server/services/catalog-service';
 import { candidateOutput, checkOutput, type Activity } from '../src/server/tools/catalog-schema';
 
 const requiredObjective = { description: 'Players take turns.', priority: 'required' as const, searchTerms: ['take turns'] };
@@ -27,6 +28,87 @@ function citeRules(games: ReturnType<typeof game>[], withGuide: boolean) {
 }
 
 const baseline = Array.from({ length: 20 }, (_, index) => game(index + 1, turnRule));
+
+function mockRuleReview(
+  t: TestContext,
+  review: (games: { gameNumber: number; name: string; rules: string }[]) => { gameNumber: number; objectiveNumber: number; evidence: string }[],
+) {
+  const originalKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+  process.env.GOOGLE_GENERATIVE_AI_API_KEY = 'test-key';
+  t.after(() => {
+    if (originalKey === undefined) delete process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+    else process.env.GOOGLE_GENERATIVE_AI_API_KEY = originalKey;
+  });
+  const respond: typeof fetch = async (_url, options) => {
+    const { contents } = JSON.parse(String(options?.body));
+    const { games } = JSON.parse(contents[0].parts[0].text);
+    return Response.json({
+      candidates: [{ content: { role: 'model', parts: [{ text: JSON.stringify({ matches: review(games) }) }] }, finishReason: 'STOP' }],
+    });
+  };
+  return t.mock.method(globalThis, 'fetch', respond);
+}
+
+test('a named fit check accepts time in the documented range and explains a mismatch', async () => {
+  async function reply(message: string, facts: { participantCount?: number; availableMinutes: number }) {
+    const { state } = await resolveTurn(message, {
+      interpretMessage: async () => ({
+        updates: { name: 'Four Corners', ...facts },
+        venueConfirmations: [],
+        intent: { type: 'recommendGames', objectives: [], rankingQuery: null },
+      }),
+      findGameIdeas, findGameRules, findGuidance: async () => [],
+    }, {
+      request: { venueConditions: { 'playworks-four-corners': { 'four identifiable corners': true } } },
+      venueRevision: 0, history: [],
+    });
+    return state.history.at(-1)?.assistant ?? '';
+  }
+
+  const tooShort = await reply('Four Corners for 12 kids in 4 minutes?', { participantCount: 12, availableMinutes: 4 });
+  assert.match(tooShort, /^Four Corners\. .*at least 5 minutes/);
+  const withinRange = await reply('Would 8 minutes be enough for Four Corners?', { participantCount: 12, availableMinutes: 8 });
+  assert.match(withinRange, /^These games fit[\s\S]+Four Corners/);
+  const needsCount = await reply('Can we play Four Corners in 10 minutes?', { availableMinutes: 10 });
+  assert.equal(needsCount, 'How many children will play?');
+});
+
+test('a named game explains when its rules cannot verify a required objective', async (t) => {
+  mockRuleReview(t, () => []);
+  const { state } = await resolveTurn('Can we play Four Corners without elimination?', {
+    interpretMessage: async () => ({
+      updates: { name: 'Four Corners', participantCount: 12 },
+      venueConfirmations: [],
+      intent: {
+        type: 'recommendGames',
+        objectives: [{ userWording: 'without elimination', priority: 'required', description: 'Everyone keeps playing', searchTerms: ['elimination'] }],
+        rankingQuery: null,
+      },
+    }),
+    findGameIdeas, findGameRules, findGuidance: async () => [],
+  }, {
+    request: { venueConditions: { 'playworks-four-corners': { 'four identifiable corners': true } } },
+    venueRevision: 0, history: [],
+  });
+  assert.equal(state.history.at(-1)?.assistant, 'Four Corners. I could not verify the requirement “Everyone keeps playing” in the documented rules.');
+});
+
+test('an open search shortlists similar wording and still requires a real quote', async (t) => {
+  const evidence = 'The next player names another detail to fit into the same picture.';
+  const review = mockRuleReview(t, (games) => {
+    assert.equal(games.length, 20);
+    const similar = games.find(({ name }) => name === 'Pictures to Order');
+    assert.ok(similar, 'The game should reach rule review through related wording');
+    assert.ok(similar.rules.includes(evidence));
+    const other = games.find(({ rules }) => !rules.includes(evidence));
+    assert.ok(other);
+    return [other, similar].map(({ gameNumber }) => ({ gameNumber, objectiveNumber: 1, evidence }));
+  });
+
+  const result = await findGameIdeas({ objectives: [{ ...requiredObjective, userWording: 'משחק בתורות' }] });
+  assert.deepEqual(result.games.map(({ activity }) => activity.name), ['Pictures to Order']);
+  assert.equal(review.mock.callCount(), 1);
+});
 
 test('guide terms add up to four games without displacing the twenty request candidates', async (t) => {
   const guided = [

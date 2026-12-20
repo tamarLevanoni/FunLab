@@ -16,9 +16,11 @@ The interface and source materials are in English. Direct conversational replies
 
 FunLab checks the group’s requirements against the [activity catalog](../data/catalog/activities.json). Required conditions need documented support or, for a documented venue condition, confirmation from the user. Missing catalog data leaves fit unverified. The catalog currently lacks the structured data needed to verify accessibility needs.
 
-For each required goal or play mechanic, FunLab checks for a supporting passage in the game’s rules. When rules need review, FunLab keeps up to 20 games ranked by the request and can add up to four more based on a playable feature from a guide. The game’s rules must support that feature for the guide to bring it into the results or move it up. FunLab ranks confirmed games by the user’s preferences, flags preferences it could not verify, and uses verified guide support to break ties.
+Time within a documented play range counts as a fit. With 8 minutes, a game documented at 5–10 minutes is eligible if its other requirements are met.
 
-If a plausible match depends on the group size or a venue requirement the user can confirm, FunLab asks one focused question. When the available information yields no confirmed match and no useful question, it says so. Submitting a request for a custom activity is a planned feature.
+For each required goal or play mechanic, FunLab checks for a supporting passage in the game’s rules. Open searches also consider related wording for common play formats. When rules need review, FunLab keeps up to 20 games ranked by the request and can add up to four more based on a playable feature from a guide. The game’s rules must support that feature for the guide to bring it into the results or move it up. FunLab ranks confirmed games by the user’s preferences, flags preferences it could not verify, and uses verified guide support to break ties.
+
+If a plausible match depends on the group size or a venue requirement the user can confirm, FunLab asks one focused question. If a named game cannot be confirmed, FunLab explains the first known mismatch or the evidence it is missing. For an open search with no confirmed match or useful question, FunLab says so. Submitting a request for a custom activity is a planned feature.
 
 ## How follow-ups work
 

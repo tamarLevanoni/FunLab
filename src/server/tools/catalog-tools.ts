@@ -7,6 +7,7 @@ import type { candidateInput, candidateOutput, checkInput, checkOutput, detailsI
 type Fit = Pick<Check, 'status' | 'reason'>;
 type Bound = number | Grade;
 type Range<T> = { min: T | null; max: T | null } | null;
+type Candidate = z.infer<typeof candidateOutput>['candidates'][number];
 const catalogSchema = z.array(activitySchema).min(1);
 
 // Read and validate the local catalog, including the uniqueness of activity IDs.
@@ -60,28 +61,34 @@ function order(value: Bound): number {
 }
 
 // Check a value against documented bounds without assuming a missing bound is open-ended.
-function checkRange<T extends Bound>(range: Range<T>, value: T): Fit {
+function checkRange<T extends Bound>(range: Range<T>, value: T, label: string): Fit {
   if (range?.min != null && order(value) < order(range.min)) {
-    return { status: 'conflicting', reason: `${value} is below the documented minimum of ${range.min}.` };
+    return { status: 'conflicting', reason: `${value} is below the documented ${label} minimum of ${range.min}.` };
   }
   if (range?.max != null && order(value) > order(range.max)) {
-    return { status: 'conflicting', reason: `${value} exceeds the documented maximum of ${range.max}.` };
+    return { status: 'conflicting', reason: `${value} exceeds the documented ${label} maximum of ${range.max}.` };
   }
   if (range?.min == null || range.max == null) {
-    return { status: 'unknown', reason: 'The catalog does not document both bounds.' };
+    return { status: 'unknown', reason: `The catalog does not document a complete ${label} range.` };
   }
   return { status: 'supported', reason: `${value} is within the documented range of ${range.min} to ${range.max}.` };
 }
 
-// Compare the time budget with the full documented play duration.
 function checkDuration(range: Activity['durationMinutes'], minutes: number): Fit {
-  if (range?.min != null && minutes < range.min) {
-    return { status: 'conflicting', reason: `The activity requires at least ${range.min} minutes of play.` };
+  const min = range?.min;
+  const max = range?.max;
+  if (min != null && minutes < min) {
+    return { status: 'conflicting', reason: `The activity requires at least ${min} minutes of play.` };
   }
-  if (range?.max != null && minutes >= range.max) {
-    return { status: 'supported', reason: `The documented activity takes up to ${range.max} minutes.` };
+  if (max != null && minutes >= max) {
+    return { status: 'supported', reason: `The documented activity takes up to ${max} minutes.` };
   }
-  return { status: 'unknown', reason: `The catalog cannot confirm the activity fits in ${minutes} minutes.` };
+  if (min != null && max != null) {
+    return { status: 'supported', reason: `${minutes} minutes is within the documented ${min}–${max} minute range.` };
+  }
+  const documented = max == null ? 'The catalog does not give a maximum play time'
+    : `The game can take up to ${max} minutes`;
+  return { status: 'unknown', reason: `${documented}, so I cannot confirm it fits in ${minutes} minutes.` };
 }
 
 // Check equipment while leaving compound requirements unresolved when names differ.
@@ -110,7 +117,9 @@ function checkEnvironment(environments: Activity['environments'], environment: s
 function checkVenueCondition(condition: string, confirmed: boolean | undefined): Check {
   const field = 'venueCondition';
   if (confirmed === true) return { field, condition, status: 'supported', reason: 'The group confirmed this requirement.' };
-  if (confirmed === false) return { field, condition, status: 'conflicting', reason: 'The group reported this requirement cannot be met.' };
+  if (confirmed === false) {
+    return { field, condition, status: 'conflicting', reason: `The play area needs ${condition}, which you said it does not have.` };
+  }
   return { field, condition, status: 'unknown', reason: 'Confirm whether the group can meet this documented requirement.' };
 }
 
@@ -132,10 +141,10 @@ function evaluateActivityConstraints(activity: Activity, constraints: z.infer<ty
     venueConditions = {}, accessibilityNeeds = [] } = constraints;
   const checks: Check[] = [];
 
-  if (ageYears !== undefined) checks.push({ field: 'ageYears', ...checkRange(activity.recommendedAge, ageYears) });
-  if (grade !== undefined) checks.push({ field: 'grade', ...checkRange(activity.recommendedGrades, grade) });
+  if (ageYears !== undefined) checks.push({ field: 'ageYears', ...checkRange(activity.recommendedAge, ageYears, 'age') });
+  if (grade !== undefined) checks.push({ field: 'grade', ...checkRange(activity.recommendedGrades, grade, 'grade') });
   if (participantCount !== undefined) {
-    checks.push({ field: 'participantCount', ...checkRange(activity.participantCount, participantCount) });
+    checks.push({ field: 'participantCount', ...checkRange(activity.participantCount, participantCount, 'group size') });
   }
   if (availableMinutes !== undefined) {
     checks.push({ field: 'availableMinutes', ...checkDuration(activity.durationMinutes, availableMinutes) });
@@ -156,7 +165,7 @@ function evaluateActivityConstraints(activity: Activity, constraints: z.infer<ty
     }
   }
   for (const condition of accessibilityNeeds) {
-    checks.push({ field: 'accessibilityNeed', condition, status: 'unknown', reason: 'The catalog has no structured evidence for this access need.' });
+    checks.push({ field: 'accessibilityNeed', condition, status: 'unknown', reason: `The catalog cannot verify this access need: ${condition}.` });
   }
 
   return checks;
@@ -179,37 +188,48 @@ export function findActivityCandidates(
 ): z.infer<typeof candidateOutput> {
   const preferred = new Set<string>(preferredFields.map((field) => field === 'accessibilityNeeds' ? 'accessibilityNeed' : field));
   const activities = name ? activitiesByName(catalog, name) : catalog;
-  const candidates: z.infer<typeof candidateOutput>['candidates'] = [];
+  const candidates: Candidate[] = [];
+  let namedGame: z.infer<typeof candidateOutput>['namedGame'];
+  if (name) {
+    namedGame = activities.length === 1
+      ? { status: 'found', name: activities[0].name }
+      : { status: activities.length ? 'ambiguous' : 'not_found', name };
+  }
   for (const activity of activities) {
-    const checks = evaluateActivityConstraints(activity, {
+    const fit = checkCandidate(activity, {
       ...constraints,
       venueConditions: venueConditions?.[activity.id],
-    });
-    const required = checks.filter((check) => !preferred.has(check.field));
-    if (required.some((check) => check.status === 'conflicting')) continue;
-
-    const countRange = activity.participantCount;
-    if (constraints.participantCount === undefined && countRange?.min != null && countRange.max != null) {
-      required.push({ field: 'participantCount', status: 'unknown', reason: 'The game specifies a group size range.' });
-    }
-
-    const unknown = required.filter((check) => check.status === 'unknown');
-    const addressable = unknown.flatMap((check): NonNullable<z.infer<typeof candidateOutput>['candidates'][number]['clarification']>[] => {
-      if (check.field === 'participantCount' && constraints.participantCount === undefined) return [{ field: 'participantCount' }];
-      if (check.field === 'venueCondition' && check.condition && activity.constraints?.includes(check.condition)) {
-        return [{ field: 'venueCondition', condition: check.condition }];
-      }
-      return [];
-    });
-    if (unknown.length !== addressable.length) continue;
-
-    const unmetPreferences = [...new Set(checks.filter((check) => preferred.has(check.field) && check.status !== 'supported')
-      .map((check) => check.condition ?? preferenceLabels[check.field]))];
-    candidates.push({
-      activity,
-      unmetPreferences,
-      clarification: addressable.find(({ field }) => field === 'participantCount') ?? addressable[0],
-    });
+    }, preferred);
+    if ('candidate' in fit) candidates.push(fit.candidate);
+    else if (namedGame?.status === 'found') namedGame.blocker = fit.blocker;
   }
-  return { candidates };
+  return { candidates, namedGame };
+}
+
+function checkCandidate(
+  activity: Activity,
+  constraints: z.infer<typeof checkInput>['constraints'],
+  preferred: ReadonlySet<string>,
+): { candidate: Candidate } | { blocker: Check } {
+  const checks = evaluateActivityConstraints(activity, constraints);
+  const required = checks.filter(({ field }) => !preferred.has(field));
+  const conflict = required.find(({ status }) => status === 'conflicting');
+  if (conflict) return { blocker: conflict };
+
+  const unknown = required.filter(({ status }) => status === 'unknown');
+  const blocker = unknown.find(({ field, condition }) => field !== 'venueCondition' || !condition || !activity.constraints?.includes(condition));
+  if (blocker) return { blocker };
+
+  const countRange = activity.participantCount;
+  const venueCondition = unknown[0]?.condition;
+  let clarification: Candidate['clarification'];
+  if (constraints.participantCount === undefined && countRange?.min != null && countRange.max != null) {
+    clarification = { field: 'participantCount' };
+  } else if (venueCondition) {
+    clarification = { field: 'venueCondition', condition: venueCondition };
+  }
+
+  const unmetPreferences = [...new Set(checks.filter(({ field, status }) => preferred.has(field) && status !== 'supported')
+    .map(({ field, condition }) => condition ?? preferenceLabels[field]))];
+  return { candidate: { activity, unmetPreferences, clarification } };
 }
