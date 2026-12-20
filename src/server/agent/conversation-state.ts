@@ -4,7 +4,7 @@ import type { checkInput, preferenceField, userGameObjective } from '../tools/ca
 
 // Keep the group's constraints across turns and scope venue answers by activity ID.
 export type ActivityRequest = Omit<z.infer<typeof checkInput>['constraints'], 'venueConditions'> & {
-  name?: string | null;
+  name?: string;
   objectives?: z.infer<typeof userGameObjective>[];
   preferredFields?: z.infer<typeof preferenceField>[];
   venueConditions?: Record<string, Record<string, boolean>>;

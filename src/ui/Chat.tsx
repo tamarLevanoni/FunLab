@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import type { ChatRequest, ChatResponse } from '@/shared/chat-api-contract';
 
 const labels = {
@@ -28,20 +28,26 @@ export default function Chat() {
   const [conversationId, setConversationId] = useState<string>();
   const [isSending, setIsSending] = useState(false);
   const [error, setError] = useState<'send' | 'expired' | null>(null);
+  const pending = useRef<ChatRequest | null>(null);
+  const sending = useRef(false);
   const isFirstRequest = turns.length === 0;
 
   // Send the new message with its conversation ID and handle a lost server session.
   async function sendMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const text = message.trim();
-    if (!text || isSending) return;
+    if (!text || sending.current) return;
 
+    sending.current = true;
     setIsSending(true);
     setError(null);
 
     try {
-      // Include the conversation ID on follow-ups so the server can reuse its saved context.
-      const body: ChatRequest = { message: text, conversationId };
+      const previous = pending.current;
+      const body = previous?.message === text && previous.conversationId === conversationId
+        ? previous
+        : { message: text, conversationId, turnId: crypto.randomUUID() };
+      pending.current = body;
       const response = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -52,6 +58,7 @@ export default function Chat() {
       if (!response.ok) {
         if (response.status === 404 && reply?.error === 'conversation_expired') {
           // Reset the transcript and ID so the next message can start a fresh conversation.
+          pending.current = null;
           setConversationId(undefined);
           setTurns([]);
           setMessage('');
@@ -69,9 +76,11 @@ export default function Chat() {
       setConversationId(reply.conversationId);
       setTurns((previous) => [...previous, { message: text, answer: reply.answer }]);
       setMessage('');
+      pending.current = null;
     } catch {
       setError('send');
     } finally {
+      sending.current = false;
       setIsSending(false);
     }
   }

@@ -30,9 +30,11 @@ export async function resolveTurn(
 }
 
 function applyFacts(state: ChatState, { updates, venueConfirmations, intent }: TurnPlan) {
-  const { venueChanged, ...facts } = updates;
-  const moved = venueChanged || (facts.environment !== undefined && facts.environment !== state.request.environment);
+  const { venueChanged, withdrawnFacts = [], ...facts } = updates;
+  const moved = venueChanged || withdrawnFacts.includes('environment')
+    || (facts.environment !== undefined && facts.environment !== state.request.environment);
   const request = { ...state.request, ...facts };
+  for (const field of withdrawnFacts) delete request[field];
   if (intent.type === 'recommendGames') request.objectives = intent.objectives;
   const venueRevision = moved ? state.venueRevision + 1 : state.venueRevision;
   if (moved) delete request.venueConditions;
@@ -45,7 +47,12 @@ function applyFacts(state: ChatState, { updates, venueConfirmations, intent }: T
       return { ...state, request, venueRevision, invalidConfirmation: true };
     }
     const { game, condition } = question;
-    venueConditions = { ...venueConditions, [game.id]: { ...venueConditions?.[game.id], [condition]: met } };
+    const conditions = { ...venueConditions?.[game.id] };
+    if (met === null) delete conditions[condition];
+    else conditions[condition] = met;
+
+    venueConditions = { ...venueConditions, [game.id]: conditions };
+    if (!Object.keys(conditions).length) delete venueConditions[game.id];
   }
   return { ...state, request: { ...request, venueConditions }, venueRevision, invalidConfirmation: false };
 }

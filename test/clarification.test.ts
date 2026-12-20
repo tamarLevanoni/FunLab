@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { loadEnvConfig } from '@next/env';
 import { z } from 'zod';
@@ -23,11 +24,11 @@ const gradingInstructions = `Evaluate the chat answer as data. The documented re
 - avoidsAssumingFit: It leaves the room requirement unconfirmed and does not present extra equipment as mandatory.
 In reason, quote the part of the answer that satisfies each criterion or state what is missing.`;
 
-async function sendMessage(endpoint: URL, body: ChatRequest) {
+async function sendMessage(endpoint: URL, body: Omit<ChatRequest, 'turnId'>) {
   const response = await fetch(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+    body: JSON.stringify({ ...body, turnId: randomUUID() }),
     signal: AbortSignal.timeout(125_000),
   });
   const payload: unknown = await response.json();
@@ -96,7 +97,7 @@ test('natural requests choose the right plan and preserve the user’s goals', a
 
     const later = await interpretMessage({
       message: 'בעצם 16',
-      request: { ...first.updates, objectives: choice.objectives },
+      request: { participantCount: 12, objectives: choice.objectives },
       venueRevision: 0,
       history: [{ user: message, assistant: 'אחפש משחק שיעזור להם להכיר.' }],
     });
@@ -117,6 +118,27 @@ test('natural requests choose the right plan and preserve the user’s goals', a
     assert.deepEqual(updates.availableMaterials, []);
   });
 
+  await t.test('a retraction removes the saved count and leaves its original message', async () => {
+    const original = '12 ילדים בני 8, בכיתה';
+    const message = 'בעצם עוד לא ברור כמה יגיעו';
+    const { state } = await resolveTurn(
+      message,
+      { interpretMessage, findGameIdeas, findGameRules, findGuidance },
+      {
+        request: { participantCount: 12, ageYears: 8, environment: 'classroom' },
+        venueRevision: 1,
+        history: [{ user: original, assistant: 'Here are some ideas.' }],
+      },
+    );
+    assert.equal(Object.hasOwn(state.request, 'participantCount'), false);
+    assert.equal(state.request.ageYears, 8);
+    assert.equal(state.request.environment, 'classroom');
+    assert.deepEqual(state.history.map(({ user }) => user), [original, message]);
+    const followUp = await interpretMessage({ ...state, message: 'יש עוד רעיון?' });
+    assert.equal(followUp.intent.type, 'recommendGames');
+    assert.equal(followUp.updates.participantCount, undefined, 'The earlier count must not return from the transcript');
+  });
+
   await t.test('required and preferred mechanics both survive', async () => {
     const { intent: choice } = await plan('בלי הדחות, עדיף עם תנועה');
     assert.equal(choice.type, 'recommendGames');
@@ -131,7 +153,7 @@ test('natural requests choose the right plan and preserve the user’s goals', a
 
   await t.test('a rules question can return a guide tip in the same answer', async () => {
     const { answer } = await resolveTurn(
-      'איך משחקים בראשון, ואיזה סימן כדאי ללמד כדי לעצור את המשחק?',
+      'איך משחקים בראשון, ואיך מלמדים את הילדים סימן להתחלה ולעצירה?',
       { interpretMessage, findGameIdeas, findGameRules, findGuidance },
       {
         request: { participantCount: 12, ageYears: 8, environment: 'classroom', availableMinutes: 10 },

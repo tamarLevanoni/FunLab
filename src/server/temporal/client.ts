@@ -4,6 +4,7 @@ import {
   conversationTaskQueue,
   conversationWorkflowType,
   type TurnResult,
+  type TurnSubmission,
 } from './turn-contract';
 import type { conversationWorkflow } from './workflows';
 
@@ -13,18 +14,18 @@ const workflowClient = new WorkflowClient({
 });
 const turnDeadlineMs = 120_000;
 
-type RunTurnOptions = {
+type RunTurnOptions = TurnSubmission & {
   conversationId: string;
-  message: string;
   startConversation: boolean;
 };
 
-// Send a turn and start a Workflow only for a newly assigned conversation ID.
 export async function runConversationTurn({
   conversationId,
+  turnId,
   message,
   startConversation,
 }: RunTurnOptions): Promise<TurnResult | { status: 'expired' }> {
+  const args: [TurnSubmission] = [{ turnId, message }];
   try {
     // Bound the HTTP wait even if the Worker never picks up the Update. An accepted Update may finish after this deadline.
     return await workflowClient.withDeadline(Date.now() + turnDeadlineMs, () => {
@@ -32,18 +33,18 @@ export async function runConversationTurn({
         const startWorkflowOperation = new WithStartWorkflowOperation<typeof conversationWorkflow>(conversationWorkflowType, {
           workflowId: conversationId,
           taskQueue: conversationTaskQueue,
-          workflowIdConflictPolicy: 'FAIL',
+          workflowIdConflictPolicy: 'USE_EXISTING',
           workflowIdReusePolicy: 'REJECT_DUPLICATE',
         });
 
-        return workflowClient.executeUpdateWithStart<typeof conversationWorkflow, TurnResult, [message: string]>(
+        return workflowClient.executeUpdateWithStart<typeof conversationWorkflow, TurnResult, [TurnSubmission]>(
           buildTurnReplyUpdate,
-          { startWorkflowOperation, args: [message] },
+          { startWorkflowOperation, args },
         );
       }
 
       const conversation = workflowClient.getHandle(conversationId);
-      return conversation.executeUpdate<TurnResult, [message: string]>(buildTurnReplyUpdate, { args: [message] });
+      return conversation.executeUpdate<TurnResult, [TurnSubmission]>(buildTurnReplyUpdate, { args });
     });
   } catch (error) {
     // Missing and closed conversations have the same expired outcome for a follow-up.

@@ -22,7 +22,9 @@ If a plausible match depends on the group size or a venue requirement the user c
 
 ## How follow-ups work
 
-FunLab keeps the current group details and earlier messages in the same conversation. Corrections take effect on the next check, and other details carry forward. Users can ask what an earlier question means, refer to a previous suggestion, or confirm a venue requirement after discussing something else. FunLab asks for clarification when the reference is ambiguous. A venue confirmation applies to the game and location it was given for. Moving to a new location clears those confirmations.
+FunLab keeps the current group details and earlier messages in the same conversation. Corrections take effect on the next check, and other details carry forward. A withdrawn detail is removed from the current group facts, and the earlier messages stay in the transcript. Users can ask what an earlier question means, refer to a previous suggestion, or confirm a venue requirement after discussing something else. FunLab asks for clarification when the reference is ambiguous. A venue confirmation applies to the game and location it was given for. Moving to a new location clears those confirmations.
+
+Retrying the same submission returns its saved reply if it already completed. A new submission can intentionally repeat the same words.
 
 For example, a teacher asks if 12 eight-year-olds can play Four Corners in a classroom in 10 minutes with no equipment. FunLab asks whether the room has four identifiable corners. The teacher can ask how to check, request the rules, then confirm the room and say four more children have joined. FunLab checks the game for 16 children using the confirmed room details.
 

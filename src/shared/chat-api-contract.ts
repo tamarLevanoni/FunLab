@@ -1,8 +1,8 @@
 import { z } from 'zod';
 
-// Omit the conversation ID on the first turn and send the returned ID on follow-ups.
 export const chatRequestSchema = z.object({
   message: z.string().trim().min(1),
+  turnId: z.uuid(),
   conversationId: z.uuid().optional(),
 });
 

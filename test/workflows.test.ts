@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import { Connection, WorkflowClient } from '@temporalio/client';
 import { NativeConnection, Worker } from '@temporalio/worker';
-import { conversationMessages, type TurnContext } from '../src/server/agent/conversation-state';
+import { conversationMessages, type ChatState, type TurnContext } from '../src/server/agent/conversation-state';
 import { interpretMessage, turnPlanSchema, type TurnIntent, type TurnPlan } from '../src/server/agent/interpret-message';
+import { resolveTurn } from '../src/server/agent/resolve-turn';
 import { findGameIdeas, findGameRules } from '../src/server/temporal/activities';
-import { buildTurnReplyUpdate, conversationWorkflowType, type TurnResult } from '../src/server/temporal/turn-contract';
+import { buildTurnReplyUpdate, conversationWorkflowType, type TurnResult, type TurnSubmission } from '../src/server/temporal/turn-contract';
 
 test('Gemini receives the exact earlier messages, current facts and numbered catalog references', () => {
   const venueQuestion = { game: { id: 'game', name: 'Game' }, condition: 'four corners', venueRevision: 1 };
@@ -62,18 +63,20 @@ test('each intent has its own fields and guidance can accompany a catalog reques
   }
 });
 
-test('a priority-only turn makes the stored time required and preserves other preferences', async (t) => {
+function mockGeminiPlan(t: TestContext, modelPlan: unknown) {
   const originalKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
   process.env.GOOGLE_GENERATIVE_AI_API_KEY = 'test-key';
   t.after(() => {
     if (originalKey === undefined) delete process.env.GOOGLE_GENERATIVE_AI_API_KEY;
     else process.env.GOOGLE_GENERATIVE_AI_API_KEY = originalKey;
   });
-  const modelPlan = { ...emptyPlan, updates: { priorities: { availableMinutes: 'required' } }, intent: recommend };
-  const fetchMock = t.mock.method(globalThis, 'fetch', async () => Response.json({
+  return t.mock.method(globalThis, 'fetch', async () => Response.json({
     candidates: [{ content: { role: 'model', parts: [{ text: JSON.stringify(modelPlan) }] }, finishReason: 'STOP' }],
   }));
+}
 
+test('a priority-only turn makes the stored time required and preserves other preferences', async (t) => {
+  const fetchMock = mockGeminiPlan(t, { ...emptyPlan, updates: { priorities: { availableMinutes: 'required' } }, intent: recommend });
   const request: TurnContext['request'] = {
     availableMinutes: 10, environment: 'classroom', preferredFields: ['availableMinutes', 'environment'],
   };
@@ -89,6 +92,50 @@ test('a priority-only turn makes the stored time required and preserves other pr
   assert.deepEqual({ ...request, ...plan.updates }, {
     availableMinutes: 10, environment: 'classroom', preferredFields: ['environment'],
   });
+});
+
+test('withdrawing a group fact removes it from the catalog request and keeps the earlier messages', async (t) => {
+  const original = 'Around 12 eight-year-olds, 10 minutes, with cones.';
+  const confirmed = 'Yes, the room has four distinct corners.';
+  const message = 'The number and the corners are uncertain now, and we have no equipment.';
+  const game = { id: 'playworks-four-corners', name: 'Four Corners' };
+  const condition = 'four identifiable corners';
+  const previous: ChatState = {
+    request: {
+      participantCount: 12,
+      ageYears: 8,
+      availableMinutes: 10,
+      availableMaterials: ['cones'],
+      preferredFields: ['participantCount', 'availableMinutes'],
+      venueConditions: { [game.id]: { [condition]: true } },
+    },
+    history: [
+      { user: original, assistant: 'Are there four distinct corners?', venueQuestion: { game, condition, venueRevision: 1 } },
+      { user: confirmed, assistant: 'You can play Four Corners.' },
+    ],
+    venueRevision: 1,
+  };
+  mockGeminiPlan(t, {
+    intent: recommend,
+    updates: { withdrawnFacts: ['participantCount'], availableMaterials: [] },
+    venueConfirmations: [{ questionTurn: 1, met: null }],
+  });
+  const lookup = t.mock.fn(async (_request: TurnContext['request']) => ({ games: [] }));
+  const { state } = await resolveTurn(message, {
+    interpretMessage, findGameIdeas: lookup, findGameRules, findGuidance: async () => [],
+  }, previous);
+
+  const checked = lookup.mock.calls[0].arguments[0];
+  assert.equal(Object.hasOwn(checked, 'participantCount'), false);
+  assert.equal(Object.hasOwn(state.request, 'participantCount'), false);
+  assert.equal(state.request.ageYears, 8);
+  assert.equal(state.request.availableMinutes, 10);
+  assert.deepEqual(state.request.availableMaterials, []);
+  assert.deepEqual(state.request.preferredFields, ['availableMinutes']);
+  assert.equal(checked.venueConditions?.[game.id], undefined);
+  assert.equal(state.request.venueConditions?.[game.id], undefined);
+  assert.deepEqual(state.history.map(({ user }) => user), [original, confirmed, message]);
+  assert.equal(previous.request.participantCount, 12);
 });
 
 test('short follow-ups retain context, and mixed questions preserve each available answer', { timeout: 120_000 }, async (t) => {
@@ -188,7 +235,7 @@ test('short follow-ups retain context, and mixed questions preserve each availab
     const main = await start();
     const separate = await start();
     const send = (message: string, handle = main) =>
-      handle.executeUpdate<TurnResult, [message: string]>(buildTurnReplyUpdate, { args: [message] });
+      handle.executeUpdate<TurnResult, [TurnSubmission]>(buildTurnReplyUpdate, { args: [{ turnId: randomUUID(), message }] });
     const answer = async (message: string, handle = main) => {
       const result = await send(message, handle);
       assert.equal(result.status, 'answered');

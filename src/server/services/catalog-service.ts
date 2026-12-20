@@ -135,7 +135,7 @@ export async function findGameIdeas(
 ): Promise<CatalogResult> {
   const [catalog, retrieval] = await Promise.allSettled([
     withCatalogClient((client) => callCatalogTool(client, 'find_activity_candidates', {
-      name: name ?? undefined,
+      name,
       preferredFields,
       venueConditions,
       constraints,

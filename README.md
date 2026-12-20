@@ -103,7 +103,7 @@ After an incompatible Workflow or Activity change, refresh the chat to start a f
 
 ## Find the code
 
-`src/ui/Chat.tsx` posts the latest message and the conversation ID, when available. `src/app/api/chat/route.ts` validates the request and passes it to `handleTurn()` in `src/server/agent/funlab-agent.ts`. The Temporal client starts a Workflow on the first message and sends each turn as a `buildTurnReply` Update. Next.js waits for the result.
+`src/ui/Chat.tsx` posts the latest message with a `turnId` that it reuses on retries and the conversation ID when available. `src/app/api/chat/route.ts` validates the request and passes it to `handleTurn()` in `src/server/agent/funlab-agent.ts`. The Temporal client uses the first submission's ID to start or find the Workflow and sends each attempt as a `buildTurnReply` Update. Next.js waits for the result.
 
 The Worker runs the Workflow in `src/server/temporal/workflows.ts` and the Activities in `src/server/temporal/activities.ts`. The Workflow calls `resolveTurn()` for each message and saves the updated state after the reply is ready. The turn handler applies the facts and intent from Gemini, runs the requested lookups, and formats one reply. Rules and separate facilitation advice can run in parallel.
 
@@ -111,7 +111,7 @@ The Worker runs the Workflow in `src/server/temporal/workflows.ts` and the Activ
 
 The catalog MCP client runs inside the Worker. The placeholder at `POST /api/custom-requests` returns `501` until submission is implemented.
 
-Run `npm run typecheck` and `npm run build` to check the app. Run `npm run test:workflow` against a local Temporal server (`localhost:7233` by default, or set `TEMPORAL_ADDRESS`) to test scripted turns without a Gemini key. Run `npm run test:conversation` with FunLab running, a full guidance index, and your Gemini key in `.env.local`. It covers short requests, a combined rules and guidance request, and follow-ups that confirm a venue. The live HTTP test uses `http://localhost:3000` by default (override with `FUNLAB_TEST_URL`). [Project specification](docs/PROJECT_SPEC.md)
+Run `npm run typecheck` and `npm run build` to check the app. Run `npm run test:workflow` against a dedicated local Temporal server (`localhost:7233` by default, or set `TEMPORAL_ADDRESS`). The suite starts its own Workers and needs no Gemini key. Run `npm run test:conversation` with FunLab running, a full guidance index, and your Gemini key in `.env.local`. It covers short requests, a combined rules and guidance request, and follow-ups that confirm a venue or withdraw a group detail. The live HTTP test uses `http://localhost:3000` by default (override with `FUNLAB_TEST_URL`). [Project specification](docs/PROJECT_SPEC.md)
 
 ## Use the catalog from server code
 

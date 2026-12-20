@@ -1,10 +1,8 @@
-import {
-  allHandlersFinished, ApplicationFailure, condition, defineUpdate, proxyActivities, setHandler, TemporalFailure,
-} from '@temporalio/workflow';
+import { ApplicationFailure, condition, defineUpdate, proxyActivities, setHandler, TemporalFailure } from '@temporalio/workflow';
 import type { ChatState } from '../agent/conversation-state';
 import { resolveTurn } from '../agent/resolve-turn';
 import type * as activities from './activities';
-import { buildTurnReplyUpdate, type TurnResult } from './turn-contract';
+import { buildTurnReplyUpdate, type TurnResult, type TurnSubmission } from './turn-contract';
 
 const turnActivities = proxyActivities<typeof activities>({
   // Include queue time and keep each external step to a single attempt.
@@ -12,24 +10,26 @@ const turnActivities = proxyActivities<typeof activities>({
   retry: { maximumAttempts: 1 },
 });
 
-const replyUpdate = defineUpdate<TurnResult, [message: string]>(buildTurnReplyUpdate);
+const replyUpdate = defineUpdate<TurnResult, [TurnSubmission]>(buildTurnReplyUpdate);
 
 export async function conversationWorkflow(): Promise<void> {
   let state: ChatState | undefined;
   let activeTurn = false;
-  let firstTurnFailed = false;
+  const answers = new Map<string, string>();
 
-  // Save a turn only once the user-facing reply is ready.
-  setHandler(replyUpdate, async (message) => {
-    if (activeTurn || firstTurnFailed) return { status: 'busy' };
+  setHandler(replyUpdate, async ({ turnId, message }) => {
+    // Busy and failed attempts can retry. Only a completed reply saves the submission's ID.
+    const answer = answers.get(turnId);
+    if (answer !== undefined) return { status: 'answered', answer };
+    if (activeTurn) return { status: 'busy' };
 
     activeTurn = true;
     try {
       const next = await resolveTurn(message, turnActivities, state);
       state = next.state;
+      answers.set(turnId, next.answer);
       return { status: 'answered', answer: next.answer };
     } catch (error) {
-      firstTurnFailed = state === undefined;
       // Fail the Update so the HTTP request receives an error without retrying the Workflow Task.
       throw error instanceof TemporalFailure ? error : ApplicationFailure.fromError(error);
     } finally {
@@ -37,6 +37,6 @@ export async function conversationWorkflow(): Promise<void> {
     }
   });
 
-  // A failed first turn never returns a conversation ID, so close it after sending its error.
-  await condition(() => firstTurnFailed && allHandlersFinished());
+  // Keep the conversation addressable for retries, including after a failed first turn.
+  await condition(() => false);
 }
