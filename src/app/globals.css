@@ -158,12 +158,8 @@ h1 {
   font-weight: 650;
 }
 
-.game-note strong,
-.game-evidence strong {
-  color: var(--ink);
-}
-
 .game-note strong {
+  color: var(--ink);
   margin-inline-end: 0.25rem;
 }
 
@@ -204,15 +200,6 @@ h1 {
 
 .game-instructions[open] summary::after {
   transform: rotate(225deg);
-}
-
-.game-instructions .game-evidence {
-  margin-block-start: 0.75rem;
-  color: var(--muted);
-}
-
-.game-evidence strong {
-  display: block;
 }
 
 .game-page-link {

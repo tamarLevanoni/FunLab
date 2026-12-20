@@ -16,12 +16,10 @@ const gameCardSchema = z.object({
   durationMinutes: numberRange,
   participantCount: numberRange,
   recommendedAge: numberRange,
-  recommendedGrades: z.object({ min: z.string().nullable(), max: z.string().nullable() }).nullable(),
   materials: z.array(z.string()).nullable(),
   environments: z.array(z.string()).nullable(),
   constraints: z.array(z.string()).nullable(),
-  unmetPreferences: z.array(z.string()),
-  guideEvidence: z.string().optional(),
+  fitNotes: z.array(z.string()),
   showInstructions: z.boolean(),
 });
 

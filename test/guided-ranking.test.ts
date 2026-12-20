@@ -12,7 +12,6 @@ const request: ActivityRequest = {
   environment: 'indoor',
   availableMinutes: { min: null, max: 20 },
   availableMaterials: [],
-  venueConditions: { 'playworks-four-corners': { 'four identifiable corners': true } },
 };
 const guideQuery = 'For children ages 6–8 learning social skills, does the Equitas Play It Fair! guide recommend games in pairs or larger groups?';
 const pairingGame = 'equitas-play-it-fair-reflecting-emotions';
@@ -30,12 +29,10 @@ test('a guide recommendation about pairs moves a verified pairing game to the to
   const grounded = await findGameIdeas(request, guideQuery);
   assert.equal(baseline.games[0]?.activity.id, fourCorners);
   const match = grounded.games[0];
-  const ranking = grounded.games.map(({ activity, guideEvidence }) => [activity.name, guideEvidence]);
+  const ranking = grounded.games.map(({ activity }) => activity.name);
   assert.equal(match?.activity.id, pairingGame, `Ranking: ${JSON.stringify(ranking)}. Guidance: ${JSON.stringify(grounded.guidance)}`);
   assertPairingGuidance(grounded.guidance);
-  assert.ok(match.guideEvidence);
-  assert.match(match.guideEvidence, /partner/i);
-  assert.ok(match.activity.instructions.includes(match.guideEvidence));
+  assert.match(match.activity.instructions, /partner/i);
 });
 
 test('the same guide recommendation cannot override a required time limit', async () => {

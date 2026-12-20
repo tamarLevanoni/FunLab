@@ -13,14 +13,14 @@ test('short Hebrew turns keep the latest game order, group details and prioritie
   const correction = 'בעצם 16';
   const facts = { participantCount: { min: 12, max: 12 }, ageYears: { min: 8, max: 8 }, environment: 'classroom', availableMinutes: { min: null, max: 10 }, availableMaterials: [] };
   const objectives = [
-    { userWording: 'בלי הדחות', description: 'Everyone keeps playing', priority: 'required', searchTerms: ['everyone plays'] },
-    { userWording: 'עם תנועה', description: 'Include movement', priority: 'preferred', searchTerms: ['movement'] },
+    { description: 'Everyone keeps playing', priority: 'required', searchTerms: ['everyone plays'] },
+    { description: 'Include movement', priority: 'preferred', searchTerms: ['movement'] },
   ];
 
   const mirrorMoves: Activity = {
     id: 'mirror-moves', name: 'Mirror Moves',
     instructions: 'In pairs, take turns leading a movement that your partner mirrors. Everyone plays until time is up.',
-    tags: [], recommendedAge: null, recommendedGrades: null, participantCount: null, durationMinutes: null,
+    tags: [], recommendedAge: null, participantCount: null, durationMinutes: null,
     materials: [], environments: null, constraints: null,
   };
   const wordChain: Activity = {
@@ -50,7 +50,7 @@ test('short Hebrew turns keep the latest game order, group details and prioritie
     assert.ok(plan, `Unexpected user message: ${input.message}`);
     return Response.json({
       candidates: [{
-        content: { role: 'model', parts: [{ text: JSON.stringify({ ...plan, venueConfirmations: [] }) }] },
+        content: { role: 'model', parts: [{ text: JSON.stringify(plan) }] },
         finishReason: 'STOP',
       }],
     });
@@ -59,7 +59,7 @@ test('short Hebrew turns keep the latest game order, group details and prioritie
 
   const search = t.mock.fn(async (request: ActivityRequest) => ({
     games: request.objectives?.length
-      ? [{ activity: mirrorMoves }, { activity: wordChain, unmetPreferences: ['Include movement'] }]
+      ? [{ activity: mirrorMoves }, { activity: wordChain, fitNotes: ['Include movement'] }]
       : [{ activity: wordChain }, { activity: mirrorMoves }],
   }));
   const lookupRules = t.mock.fn(async (game: Parameters<typeof findGameRules>[0]) =>
@@ -88,7 +88,7 @@ test('short Hebrew turns keep the latest game order, group details and prioritie
   assert.deepEqual(corrected.state.history.map(({ user }) => user), [group, priorities, rules, correction]);
 });
 
-test('an age-14 classroom request explains the missing group size and then suggests games', async (t) => {
+test('an age-14 classroom request suggests games immediately and skips them after a correction', async (t) => {
   const original = 'game for age 14, just for fun in classroom';
   const recommend = { type: 'recommendGames', objectives: [], rankingQuery: null };
   const originalKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
@@ -99,18 +99,14 @@ test('an age-14 classroom request explains the missing group size and then sugge
   });
   const respond: typeof fetch = async (_url, options) => {
     const { contents } = JSON.parse(String(options?.body));
-    const { message, catalogReferences } = JSON.parse(contents.at(-1).parts[0].text);
-    const plan = message === original
-      ? { updates: { ageYears: { min: 14, max: 14 }, environment: 'classroom' }, intent: recommend }
-      : message === '20 students'
-        ? { updates: { participantCount: { min: 20, max: 20 } }, intent: recommend }
-        : { updates: {}, intent: { type: 'explainSearch' } };
-    if (plan.intent.type === 'explainSearch') {
-      assert.match(catalogReferences.at(-1).searchExplanation, /number of players/i);
-    }
+    const { message } = JSON.parse(contents.at(-1).parts[0].text);
+    const updates = message === original
+      ? { ageYears: { min: 14, max: 14 }, environment: 'classroom' }
+      : { participantCount: { min: 20, max: 20 } };
+    const plan = { updates, intent: recommend };
     return Response.json({
       candidates: [{
-        content: { role: 'model', parts: [{ text: JSON.stringify({ ...plan, venueConfirmations: [] }) }] },
+        content: { role: 'model', parts: [{ text: JSON.stringify(plan) }] },
         finishReason: 'STOP',
       }],
     });
@@ -120,18 +116,13 @@ test('an age-14 classroom request explains the missing group size and then sugge
   const dependencies = { interpretMessage, findGameIdeas: search, findGameRules, findGuidance: async () => [] };
 
   const first = await resolveTurn(original, dependencies);
-  assert.match(first.reply.answer, /^How many children will play\?/);
-  assert.deepEqual(first.reply.games, []);
-  const why = await resolveTurn('why?', dependencies, first.state);
-  const missing = await resolveTurn('what missing?', dependencies, why.state);
-  for (const { reply } of [why, missing]) assert.match(reply.answer, /number of players.*documented size/i);
-  assert.equal(search.mock.callCount(), 1);
+  assert.equal(first.reply.games.length, 3);
+  assert.ok(first.reply.games.some(({ fitNotes }) => fitNotes.some((note) => note.includes('group size'))));
+  const shown = first.reply.games.map(({ id }) => id);
 
-  const result = await resolveTurn('20 students', dependencies, missing.state);
-  assert.ok(result.reply.games.some(({ name }) => name === 'Keep Moving'), JSON.stringify(result.reply));
-  for (const game of result.reply.games) {
-    assert.ok(game.environments?.includes('classroom'));
-    assert.ok(game.recommendedAge && (game.recommendedAge.min ?? 0) <= 14 && (game.recommendedAge.max ?? Infinity) >= 14);
-    assert.ok(game.participantCount && (game.participantCount.min ?? 0) <= 20 && (game.participantCount.max ?? Infinity) >= 20);
-  }
+  const result = await resolveTurn('20 students', dependencies, first.state);
+  assert.equal(result.reply.games.length, 3);
+  assert.ok(result.reply.games.every(({ id }) => !shown.includes(id)));
+  assert.deepEqual(search.mock.calls[1].arguments[2]?.excludeActivityIds, shown);
+  assert.deepEqual(search.mock.calls[1].arguments[0].participantCount, { min: 20, max: 20 });
 });

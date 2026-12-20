@@ -107,7 +107,7 @@ After an incompatible Workflow or Activity change, refresh FunLab to start a new
 
 The Worker runs the Workflow in `src/server/temporal/workflows.ts` and the Activities in `src/server/temporal/activities.ts`. The Workflow calls `resolveTurn()` for each message and saves the updated state after the reply is ready. The turn handler applies the facts and intent from Gemini, runs the requested lookups, and formats one reply. Rules and separate facilitation advice can run in parallel.
 
-`src/server/agent/interpret-message.ts` captures group requirements and preferences. The catalog checks the full set of records against required constraints while looking up guidance that can inform the choice. Rule review keeps up to 20 request candidates and can add up to four based on a guide. Every required objective and guide-based promotion needs a verified rule quote. If no verified game is available, the chat asks one question only when a plausible match depends on a detail the group can confirm. `src/server/services/gemini-service.ts` calls Gemini through the Vercel AI SDK's Google provider.
+`src/server/agent/interpret-message.ts` uses Gemini to capture group facts and objectives. The catalog excludes documented conflicts with hard requirements. Gemini checks up to 20 likely games and up to four more from guide criteria. The chat shows up to three suggestions with notes for uncertain details. Open searches skip games already recommended in the conversation.
 
 The catalog MCP client runs inside the Worker. The placeholder at `POST /api/custom-requests` returns `501` until submission is implemented.
 
@@ -125,7 +125,7 @@ See the [project specification](docs/PROJECT_SPEC.md) for the expected chat beha
 
 Use `withCatalogClient()` in `src/server/mcp/catalog-mcp.ts`. It connects a client and server in the same process and reads the local activity snapshot without credentials.
 
-Call `get_activity_details` with `{ "name": "Four Corners" }` or `{ "activityId": "playworks-four-corners" }`. Use `search_activities` to browse by title or tags. Call `check_activity_constraints` with the ID and known group details to see individual checks. For example, `venueConditions: { "four identifiable corners": true }` records a confirmed room requirement. Run `npm run test:catalog` for the MCP and shortlist checks.
+Call `get_activity_details` with `{ "name": "Four Corners" }` or `{ "activityId": "playworks-four-corners" }`. Use `search_activities` to browse by title or tags. Call `check_activity_constraints` with the ID and known group details to see individual checks. Run `npm run test:catalog` for the MCP and shortlist checks.
 
 ## Inspect guidance retrieval
 

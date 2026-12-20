@@ -1,12 +1,11 @@
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { z } from 'zod';
-import { activitySchema, grades, type Activity, type Check, type Grade, type RequestedVenue } from './catalog-schema';
+import { activitySchema, type Activity, type Check, type RequestedVenue } from './catalog-schema';
 import type { candidateInput, candidateOutput, checkInput, checkOutput, detailsInput, detailsOutput, searchInput, searchOutput } from './catalog-schema';
 
 type Fit = Pick<Check, 'status' | 'reason'>;
-type Bound = number | Grade;
-type Range<T> = { min: T | null; max: T | null };
+type Range = { min: number | null; max: number | null };
 type Candidate = z.infer<typeof candidateOutput>['candidates'][number];
 const catalogSchema = z.array(activitySchema).min(1);
 
@@ -55,19 +54,14 @@ export function getActivityDetails(catalog: Activity[], { activityId, name }: z.
   return { status: activity ? 'found' : 'not_found', activity };
 }
 
-// Compare numeric limits directly and use the school sequence for grade labels.
-function order(value: Bound): number {
-  return typeof value === 'number' ? value : grades.indexOf(value);
-}
-
-function checkRange<T extends Bound>(range: Range<T> | null, requested: Range<T>, label: string): Fit {
-  if (range === null) return { status: 'unknown', reason: `The catalog does not document a ${label} range.` };
+function checkRange(range: Range | null, requested: Range, label: string): Fit {
+  if (range === null) return { status: 'unknown', reason: `The catalog does not document the ${label} range.` };
   const lowestKnown = requested.min ?? requested.max;
   const highestKnown = requested.max ?? requested.min;
-  if (range.min !== null && lowestKnown !== null && order(lowestKnown) < order(range.min)) {
+  if (range.min !== null && lowestKnown !== null && lowestKnown < range.min) {
     return { status: 'conflicting', reason: `${lowestKnown} is below the documented ${label} minimum of ${range.min}.` };
   }
-  if (range.max !== null && highestKnown !== null && order(highestKnown) > order(range.max)) {
+  if (range.max !== null && highestKnown !== null && highestKnown > range.max) {
     return { status: 'conflicting', reason: `${highestKnown} exceeds the documented ${label} maximum of ${range.max}.` };
   }
   if ((requested.min === null && range.min !== null) || (requested.max === null && range.max !== null)) {
@@ -76,7 +70,7 @@ function checkRange<T extends Bound>(range: Range<T> | null, requested: Range<T>
   return { status: 'supported', reason: `The documented ${label} range covers the group’s range.` };
 }
 
-function checkDuration(range: Activity['durationMinutes'], { min: shortest, max: limit }: Range<number>): Fit {
+function checkDuration(range: Activity['durationMinutes'], { min: shortest, max: limit }: Range): Fit {
   const min = range?.min ?? null;
   const max = range?.max ?? null;
   if (min !== null && limit !== null && limit < min) {
@@ -138,17 +132,7 @@ function checkEnvironment(environments: Activity['environments'], environment: R
   return { status: 'unknown', reason: `The catalog does not verify suitability for ${label}.` };
 }
 
-// Interpret an explicit answer about one documented venue condition.
-function checkVenueCondition(condition: string, confirmed: boolean | undefined): Check {
-  const field = 'venueCondition';
-  if (confirmed === true) return { field, condition, status: 'supported', reason: 'The group confirmed this requirement.' };
-  if (confirmed === false) {
-    return { field, condition, status: 'conflicting', reason: `The play area needs ${condition}, which you said it does not have.` };
-  }
-  return { field, condition, status: 'unknown', reason: 'Confirm whether the group can meet this documented requirement.' };
-}
-
-// Verify supplied group limits and surface documented venue conditions that still need an answer.
+// Report the fit of group details that the caller supplied.
 export function checkActivityConstraints(
   catalog: Activity[],
   { activityId, constraints }: z.infer<typeof checkInput>,
@@ -164,22 +148,12 @@ export function checkActivityConstraints(
 function evaluateActivityConstraints(
   activity: Activity,
   constraints: z.infer<typeof checkInput>['constraints'],
-  preferred: ReadonlySet<string> = new Set(),
 ): Check[] {
-  const { ageYears, grade, participantCount, availableMinutes, availableMaterials, environment,
-    venueConditions = {}, accessibilityNeeds = [] } = constraints;
+  const { ageYears, participantCount, availableMinutes, availableMaterials, environment } = constraints;
   const checks: Check[] = [];
 
-  // Age and grade can describe the same audience. Use the documented measure when both are supplied.
-  const gradeCanStandForAge = grade !== undefined && activity.recommendedGrades
-    && (!preferred.has('grade') || preferred.has('ageYears'));
-  const ageCanStandForGrade = ageYears !== undefined && activity.recommendedAge
-    && (!preferred.has('ageYears') || preferred.has('grade'));
-  if (ageYears !== undefined && (activity.recommendedAge || !gradeCanStandForAge)) {
+  if (ageYears !== undefined) {
     checks.push({ field: 'ageYears', ...checkRange(activity.recommendedAge, ageYears, 'age') });
-  }
-  if (grade !== undefined && (activity.recommendedGrades || !ageCanStandForGrade)) {
-    checks.push({ field: 'grade', ...checkRange(activity.recommendedGrades, grade, 'grade') });
   }
   if (participantCount !== undefined) {
     checks.push({ field: 'participantCount', ...checkRange(activity.participantCount, participantCount, 'group size') });
@@ -192,39 +166,14 @@ function evaluateActivityConstraints(
   }
   if (environment !== undefined) checks.push({ field: 'environment', ...checkEnvironment(activity.environments, environment) });
 
-  // Check every documented venue requirement, including those the group still needs to confirm.
-  const documentedConditions = new Set(activity.constraints ?? []);
-  for (const condition of documentedConditions) {
-    checks.push(checkVenueCondition(condition, Object.hasOwn(venueConditions, condition) ? venueConditions[condition] : undefined));
-  }
-  for (const condition of Object.keys(venueConditions)) {
-    if (!documentedConditions.has(condition)) {
-      checks.push({ field: 'venueCondition', condition, status: 'unknown', reason: 'This condition is not documented for the activity.' });
-    }
-  }
-  for (const condition of accessibilityNeeds) {
-    checks.push({ field: 'accessibilityNeed', condition, status: 'unknown', reason: `The catalog cannot verify this access need: ${condition}.` });
-  }
-
   return checks;
 }
 
-const preferenceLabels: Record<string, string> = {
-  ageYears: 'the preferred age range',
-  grade: 'the preferred grade range',
-  participantCount: 'the preferred group size',
-  availableMinutes: 'the preferred duration',
-  availableMaterials: 'the equipment preference',
-  environment: 'the preferred setting',
-  accessibilityNeed: 'the accessibility preference',
-};
-
-// Check the full catalog before narrowing the list. Ask about a game only if the group can resolve its outstanding checks.
 export function findActivityCandidates(
   catalog: Activity[],
-  { name, constraints, excludeActivityIds, preferredFields = [], venueConditions }: z.infer<typeof candidateInput>,
+  { name, constraints, excludeActivityIds, preferredFields = [] }: z.infer<typeof candidateInput>,
 ): z.infer<typeof candidateOutput> {
-  const preferred = new Set<string>(preferredFields.map((field) => field === 'accessibilityNeeds' ? 'accessibilityNeed' : field));
+  const preferred = new Set<string>(preferredFields);
   const excluded = new Set(name ? undefined : excludeActivityIds);
   const activities = name ? activitiesByName(catalog, name) : catalog;
   const candidates: Candidate[] = [];
@@ -237,10 +186,7 @@ export function findActivityCandidates(
   }
   for (const activity of activities) {
     if (excluded.has(activity.id)) continue;
-    const fit = checkCandidate(activity, {
-      ...constraints,
-      venueConditions: venueConditions?.[activity.id],
-    }, preferred);
+    const fit = checkCandidate(activity, constraints, preferred);
     if ('candidate' in fit) {
       candidates.push(fit.candidate);
     } else if (namedGame?.status === 'found') {
@@ -261,26 +207,10 @@ function checkCandidate(
   constraints: z.infer<typeof checkInput>['constraints'],
   preferred: ReadonlySet<string>,
 ): { candidate: Candidate } | { blockers: Check[] } {
-  const checks = evaluateActivityConstraints(activity, constraints, preferred);
-  const required = checks.filter(({ field }) => !preferred.has(field));
-  const unknown = required.filter(({ status }) => status === 'unknown');
-  const blockers = [
-    ...required.filter(({ status }) => status === 'conflicting'),
-    ...unknown.filter(({ field, condition }) => field !== 'venueCondition' || !condition || !activity.constraints?.includes(condition)),
-  ];
+  const checks = evaluateActivityConstraints(activity, constraints);
+  const blockers = checks.filter(({ field, status }) => status === 'conflicting' && !preferred.has(field));
   if (blockers.length) return { blockers };
 
-  const participantCount = constraints.participantCount === undefined
-    && activity.participantCount !== null && !preferred.has('participantCount');
-  const venueConditions = unknown.flatMap(({ condition }) => condition ? [condition] : []);
-  const materials = constraints.availableMaterials === undefined && activity.materials && !preferred.has('availableMaterials')
-    ? requiredMaterials(activity.materials).map(({ label }) => label)
-    : [];
-  const clarifications = participantCount || venueConditions.length || materials.length
-    ? { participantCount, venueConditions, materials }
-    : undefined;
-
-  const unmetPreferences = [...new Set(checks.filter(({ field, status }) => preferred.has(field) && status !== 'supported')
-    .map(({ field, condition }) => condition ?? preferenceLabels[field]))];
-  return { candidate: { activity, unmetPreferences, clarifications } };
+  const fitNotes = checks.filter(({ status }) => status !== 'supported').map(({ reason }) => reason);
+  return { candidate: { activity, fitNotes } };
 }

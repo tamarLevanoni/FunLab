@@ -1,7 +1,5 @@
 import { z } from 'zod';
 
-export const grades = ['Pre-K', 'K', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12'] as const;
-const grade = z.enum(grades);
 const label = z.string().trim().min(1);
 const labels = z.array(label);
 const nonnegative = z.number().nonnegative();
@@ -11,11 +9,6 @@ function numberRange(bound: z.ZodNumber) {
     'Give at least one bound, with the minimum no greater than the maximum.',
   );
 }
-const gradeRange = z.strictObject({ min: grade.nullable(), max: grade.nullable() }).refine(
-  ({ min, max }) => (min !== null || max !== null)
-    && (min === null || max === null || grades.indexOf(min) <= grades.indexOf(max)),
-  'Give at least one grade bound, in school order.',
-);
 const ageRange = numberRange(nonnegative);
 const countRange = numberRange(z.number().int().positive());
 const minuteRange = numberRange(nonnegative);
@@ -36,7 +29,6 @@ export const activitySchema = z.strictObject({
   instructions: label,
   tags: labels,
   recommendedAge: ageRange.nullable(),
-  recommendedGrades: gradeRange.nullable(),
   participantCount: countRange.nullable(),
   durationMinutes: minuteRange.nullable(),
   materials: z.array(material).nullable(),
@@ -66,14 +58,10 @@ export const detailsOutput = z.strictObject({
 // Omitted constraint fields mean the group has not provided that information.
 const constraints = z.strictObject({
   ageYears: ageRange.optional().describe('Youngest and oldest participant, in years.'),
-  grade: gradeRange.optional().describe('Lowest and highest school grade. Use catalog labels such as Pre-K and K.'),
   participantCount: countRange.optional().describe('Smallest and largest group size to accommodate.'),
   availableMinutes: minuteRange.optional().describe('Play duration window. Max is the time limit. Min is the minimum desired play duration, or null if unspecified.'),
   availableMaterials: labels.optional().describe('Confirmed available equipment. An empty list means none.'),
   environment: requestedVenue.optional(),
-  venueConditions: z.record(label, z.boolean()).optional()
-    .describe('Confirmed conditions keyed by the exact wording in the activity record.'),
-  accessibilityNeeds: labels.optional().describe('Explicit access needs that require supporting evidence.'),
 });
 
 export const checkInput = z.strictObject({ activityId: label, constraints });
@@ -82,12 +70,10 @@ export const checkInput = z.strictObject({ activityId: label, constraints });
 const checkStatus = z.enum(['supported', 'conflicting', 'unknown']);
 const checkSchema = z.strictObject({
   field: z.enum([
-    'ageYears', 'grade', 'participantCount', 'availableMinutes', 'availableMaterials',
-    'environment', 'venueCondition', 'accessibilityNeed',
+    'ageYears', 'participantCount', 'availableMinutes', 'availableMaterials', 'environment',
   ]),
   status: checkStatus,
   reason: label,
-  condition: label.optional(),
 });
 
 export const checkOutput = z.strictObject({
@@ -97,33 +83,26 @@ export const checkOutput = z.strictObject({
 });
 
 export const preferenceField = z.enum([
-  'ageYears', 'grade', 'participantCount', 'availableMinutes', 'availableMaterials', 'environment', 'accessibilityNeeds',
+  'ageYears', 'participantCount', 'availableMinutes', 'availableMaterials', 'environment',
 ]);
 
 export const gameObjective = z.strictObject({
   description: label,
-  priority: z.enum(['required', 'preferred']),
+  priority: z.enum(['required', 'preferred'])
+    .describe('Use required for a condition a game must meet. Use preferred for a quality that improves the ranking.'),
   searchTerms: labels.max(8),
 });
 
-export const userGameObjective = gameObjective.extend({ userWording: label });
-
 export const candidateInput = searchInput.pick({ name: true }).extend({
-  constraints: constraints.omit({ venueConditions: true }),
+  constraints,
   excludeActivityIds: labels.optional(),
   preferredFields: z.array(preferenceField).optional(),
-  venueConditions: z.record(label, z.record(label, z.boolean())).optional(),
 });
 
 export const candidateOutput = z.strictObject({
   candidates: z.array(z.strictObject({
     activity: activitySchema,
-    unmetPreferences: labels,
-    clarifications: z.strictObject({
-      participantCount: z.boolean(),
-      venueConditions: labels,
-      materials: labels,
-    }).optional(),
+    fitNotes: labels,
   })),
   namedGame: z.discriminatedUnion('status', [
     z.strictObject({ status: z.literal('found'), name: label, blocker: checkSchema.optional() }),
@@ -133,6 +112,5 @@ export const candidateOutput = z.strictObject({
 });
 
 export type Activity = z.infer<typeof activitySchema>;
-export type Grade = (typeof grades)[number];
 export type RequestedVenue = z.infer<typeof requestedVenue>;
 export type Check = z.infer<typeof checkSchema>;

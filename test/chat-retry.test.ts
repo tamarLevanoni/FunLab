@@ -49,7 +49,6 @@ test('the chat retries a submission without applying its correction twice', { ti
     const participantCount = previousCount === undefined ? 12 : previousCount + 4;
     return {
       updates: { participantCount: { min: participantCount, max: participantCount } },
-      venueConfirmations: [],
       intent: { type: 'reply', text: `${participantCount} children now.` },
     };
   });

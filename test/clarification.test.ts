@@ -42,15 +42,16 @@ test('the chat explains how to check for four identifiable corners when the user
   const first = await sendMessage(endpoint, {
     message: 'Can twelve eight-year-olds play Four Corners in a classroom in ten minutes without equipment?',
   });
-  assert.match(first.answer, /four identifiable corners/i, 'The catalog should first ask about the venue requirement');
+  assert.equal(first.games[0]?.name, 'Four Corners');
+  assert.deepEqual(first.games[0]?.constraints, ['four identifiable corners']);
 
-  const message = 'I don’t understand what you want me to check.';
+  const message = 'The Four Corners card says we need four identifiable corners. How do I check that?';
   const followUp = await sendMessage(endpoint, { conversationId: first.conversationId, message });
   assert.equal(followUp.conversationId, first.conversationId);
   t.diagnostic(`Chat answer: ${followUp.answer}`);
 
   const { reason, ...criteria } = await generateStructuredOutput({
-    previousQuestion: first.answer,
+    spaceRequirements: first.games[0]?.constraints,
     userMessage: message,
     answer: followUp.answer,
   }, gradingInstructions, explanationGrade, 0);
@@ -68,14 +69,6 @@ test('the chat explains how to check for four identifiable corners when the user
   assert.equal(rules.games[0]?.name, 'Four Corners');
   assert.match(rules.games[0].instructions, /four corners/i);
   assert.equal(rules.games[0].showInstructions, true);
-
-  const confirmed = await sendMessage(endpoint, {
-    conversationId: first.conversationId,
-    message: 'Back to the room question: yes, we have four corners the children can tell apart. Four more children joined. Does the game fit now?',
-  });
-  assert.equal(confirmed.answer, 'These games fit the details you provided.');
-  assert.equal(confirmed.games[0]?.name, 'Four Corners');
-  assert.equal(confirmed.games[0].showInstructions, false);
 });
 
 test('Gemini captures every stated age in the group range and keeps it required', async () => {
@@ -83,44 +76,27 @@ test('Gemini captures every stated age in the group range and keeps it required'
   const { updates, intent } = await interpretMessage({
     message: 'my kids are 8,6,4',
     request: { environment: 'parlor', participantCount: { min: 3, max: 3 } },
-    venueRevision: 0,
-    history: [{ user: 'Find a game that is easy to play at home when it’s raining.', assistant: 'How many children will play?' }],
+    history: [{ user: 'Find a game that is easy to play at home when it’s raining.', assistant: 'Here are some ideas.' }],
   });
   assert.equal(intent.type, 'recommendGames');
   assert.deepEqual(updates.ageYears, { min: 4, max: 8 });
   assert.ok(!updates.preferredFields?.includes('ageYears'));
 });
 
-test('Gemini can confirm two venue checks from one reply', async () => {
+test('Gemini converts Hebrew school grades to the same required age range as stated ages', async () => {
   loadEnvConfig(process.cwd(), true);
-  const venueQuestions = {
-    venueRevision: 1,
-    requirements: [
-      { condition: 'room to form a line', games: [{ id: 'line', name: 'Line of Silence' }] },
-      { condition: 'a table or desk', games: [{ id: 'simon', name: 'Simon Says' }] },
-    ],
-  };
-  const { venueConfirmations, intent } = await interpretMessage({
-    message: '1 yes, 2 no',
-    request: { environment: 'indoor' },
-    venueRevision: 1,
-    history: [{
-      user: 'Find a game to play indoors.',
-      assistant: 'Can your play area meet all these requirements?\n1. room to form a line (Line of Silence)\n2. a table or desk (Simon Says)',
-      venueQuestions,
-    }],
-  });
-  assert.equal(intent.type, 'recommendGames');
-  assert.deepEqual(venueConfirmations.sort((a, b) => a.questionNumber - b.questionNumber), [
-    { questionTurn: 1, questionNumber: 1, met: true },
-    { questionTurn: 1, questionNumber: 2, met: false },
-  ]);
+  for (const message of ['משחק לכיתה ג׳, בחצר', 'משחק לילדים בני 8–9, בחצר']) {
+    const { intent, updates } = await interpretMessage({ message, request: {}, history: [] });
+    assert.equal(intent.type, 'recommendGames');
+    assert.deepEqual(updates.ageYears, { min: 8, max: 9 });
+    assert.ok(!updates.preferredFields?.includes('ageYears'));
+  }
 });
 
 test('natural requests choose the right plan and preserve the user’s goals', async (t) => {
   loadEnvConfig(process.cwd(), true);
   const message = 'יש לי 12 ילדים שלא מכירים. איזה משחק יעזור להם להכיר?';
-  const plan = (message: string) => interpretMessage({ message, request: {}, venueRevision: 0, history: [] });
+  const plan = (message: string) => interpretMessage({ message, request: {}, history: [] });
 
   await t.test('a greeting produces a direct reply', async () => {
     const { intent } = await plan('שלום!');
@@ -134,20 +110,19 @@ test('natural requests choose the right plan and preserve the user’s goals', a
     assert.equal(choice.type, 'recommendGames');
     assert.ok(choice.rankingQuery);
     assert.deepEqual(first.updates.participantCount, { min: 12, max: 12 });
-    const objective = choice.objectives.find(({ userWording, priority }) => priority === 'required' && userWording.includes('להכיר'));
+    const objective = choice.objectives.find(({ description, priority }) => priority === 'preferred' && /names|know|introduc|acquaint/i.test(description));
     assert.ok(objective, JSON.stringify(choice.objectives));
 
     const later = await interpretMessage({
       message: 'בעצם 16',
       request: { participantCount: { min: 12, max: 12 }, objectives: choice.objectives },
-      venueRevision: 0,
       history: [{ user: message, assistant: 'אחפש משחק שיעזור להם להכיר.' }],
     });
     const updated = later.intent;
     assert.equal(updated.type, 'recommendGames');
     assert.ok(updated.rankingQuery);
     assert.deepEqual(later.updates.participantCount, { min: 16, max: 16 });
-    assert.ok(updated.objectives.some(({ userWording, priority }) => priority === 'required' && userWording.includes('להכיר')));
+    assert.ok(updated.objectives.some(({ description, priority }) => priority === 'preferred' && /names|know|introduc|acquaint/i.test(description)));
   });
 
   await t.test('a bare group description asks for ideas', async () => {
@@ -168,7 +143,6 @@ test('natural requests choose the right plan and preserve the user’s goals', a
       { interpretMessage, findGameIdeas, findGameRules, findGuidance },
       {
         request: { participantCount: { min: 12, max: 12 }, ageYears: { min: 8, max: 8 }, environment: 'classroom' },
-        venueRevision: 1,
         history: [{ user: original, assistant: 'Here are some ideas.' }],
       },
     );
@@ -184,8 +158,17 @@ test('natural requests choose the right plan and preserve the user’s goals', a
   await t.test('required and preferred mechanics both survive', async () => {
     const { intent: choice } = await plan('בלי הדחות, עדיף עם תנועה');
     assert.equal(choice.type, 'recommendGames');
-    assert.ok(choice.objectives.some(({ userWording, priority }) => priority === 'required' && userWording.includes('הדחות')));
-    assert.ok(choice.objectives.some(({ userWording, priority }) => priority === 'preferred' && userWording.includes('תנועה')));
+    assert.ok(choice.objectives.some(({ description, priority }) => priority === 'required' && /eliminat|everyone|remain|all players/i.test(description)));
+    assert.ok(choice.objectives.some(({ description, priority }) => priority === 'preferred' && /mov|active|physical/i.test(description)));
+  });
+
+  await t.test('a rainy day sets the venue and ease of play is a preference', async () => {
+    const { intent, updates } = await plan('Find a game that is easy to play at home when it’s raining.');
+    assert.equal(updates.environment, 'indoor');
+    assert.ok(!updates.preferredFields?.includes('environment'));
+    assert.equal(intent.type, 'recommendGames');
+    assert.ok(intent.objectives.some(({ priority }) => priority === 'preferred'));
+    assert.ok(intent.objectives.every(({ priority }) => priority === 'preferred'));
   });
 
   await t.test('a standalone advice question searches the guides', async () => {
@@ -199,7 +182,6 @@ test('natural requests choose the right plan and preserve the user’s goals', a
       { interpretMessage, findGameIdeas, findGameRules, findGuidance },
       {
         request: { participantCount: { min: 12, max: 12 }, ageYears: { min: 8, max: 8 }, environment: 'classroom', availableMinutes: { min: null, max: 10 } },
-        venueRevision: 0,
         history: [{
           user: '12 בני 8 בכיתה, 10 דקות',
           assistant: 'Try Four Corners or Silent Ball.',

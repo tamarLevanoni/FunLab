@@ -9,15 +9,12 @@ export type CatalogAnswer =
   | { type: 'rules'; game: Activity | null }
   | { type: 'unavailable' };
 
-// Use fixed English labels, clarification questions, and fallback messages.
+// Use fixed English labels and fallback messages.
 const answerText = {
-  matches: 'These games fit the details you provided.',
+  matches: 'These games look like a good fit.',
   noMatch: 'I couldn’t verify a match in the catalog.',
   noMoreGames: 'I couldn’t verify any more games that fit the details you provided.',
-  countQuestion: 'How many children will play?',
-  countExplanation: 'I need the number of players to check whether the group fits the documented size limit.',
-  ruleEvidence: 'I couldn’t verify the required goal or way of playing in the rules I checked.',
-  venueQuestion: 'Can the play area meet this requirement?',
+  objectiveFit: 'The documented rules conflict with a required way to play.',
   whichGame: 'Which game would you like the rules for?',
   unavailableCatalog: 'The activity catalog is unavailable right now.',
   unavailableGuidance: 'Professional guidance is unavailable right now.',
@@ -28,9 +25,9 @@ export function materialLabels(materials: Activity['materials']): string[] | nul
   return materials?.map((item) => typeof item === 'string' ? item : item.label) ?? null;
 }
 
-function gameCard({ activity, unmetPreferences = [], guideEvidence }: CatalogGame, showInstructions: boolean): GameCard {
+function gameCard({ activity, fitNotes = [] }: CatalogGame, showInstructions: boolean): GameCard {
   const { tags, materials, ...details } = activity;
-  return { ...details, materials: materialLabels(materials), unmetPreferences, guideEvidence, showInstructions };
+  return { ...details, materials: materialLabels(materials), fitNotes, showInstructions };
 }
 
 function formatGuidance(guidance?: Exclude<GuidanceResult, 'insufficient'>): string | undefined {
@@ -48,51 +45,24 @@ function formatNamedGameIssue(issue: NonNullable<CatalogResult['namedGameIssue']
       return `Several games match “${issue.name}”. Which game did you mean?`;
     case 'groupFit':
       return `${issue.name}. ${issue.reason}`;
-    case 'ruleEvidence':
-      return issue.objective
-        ? `${issue.name}. I could not verify the requirement “${issue.objective}” in the documented rules.`
-        : `${issue.name}. I could not verify every required goal in the documented rules.`;
+    case 'objectiveFit':
+      return `${issue.name}. ${answerText.objectiveFit}`;
   }
 }
 
 export function formatSourcedReply(
   catalog: CatalogAnswer | undefined,
   guidance: GuidanceResult | undefined,
-  venueRevision: number,
-): ChatReply & Pick<ConversationTurn, 'venueQuestions' | 'clarificationReview' | 'searchExplanation'> {
+): ChatReply & Pick<ConversationTurn, 'searchExplanation'> {
   const parts = new Set<string>();
-  let venueQuestions: ConversationTurn['venueQuestions'];
-  let clarificationReview: ConversationTurn['clarificationReview'];
   let searchExplanation: ConversationTurn['searchExplanation'];
   let cards: GameCard[] = [];
 
   switch (catalog?.type) {
     case 'recommendations': {
-      const { games, clarifications, namedGameIssue, noMatchReason } = catalog.result;
+      const { games, namedGameIssue, noMatchReason } = catalog.result;
       searchExplanation = null;
-      clarificationReview = clarifications?.review ?? null;
-      if (clarifications) {
-        const { participantCount, materials, venue } = clarifications;
-        if (participantCount) {
-          parts.add(answerText.countQuestion);
-          searchExplanation = answerText.countExplanation;
-        }
-        if (venue.length) {
-          venueQuestions = { venueRevision, requirements: venue };
-          if (venue.length === 1) {
-            parts.add(`${answerText.venueQuestion} ${venue[0].condition}`);
-          } else {
-            const checks = venue.map(({ games, condition }, index) =>
-              `${index + 1}. ${condition} (${games.map(({ name }) => name).join(', ')})`);
-            parts.add(['Can your play area meet all these requirements? If only some apply, tell me which numbers.', ...checks].join('\n'));
-          }
-        }
-        if (materials.length) {
-          const equipment = materials.join(', ');
-          parts.add(`Which of these supplies do you have? ${equipment}`);
-          searchExplanation ??= `I need to check which of these supplies are available. ${equipment}`;
-        }
-      } else if (namedGameIssue) {
+      if (namedGameIssue) {
         searchExplanation = formatNamedGameIssue(namedGameIssue);
         parts.add(searchExplanation);
       } else if (games.length) {
@@ -103,8 +73,8 @@ export function formatSourcedReply(
       } else {
         if (noMatchReason?.type === 'groupFit') {
           searchExplanation = `One candidate was ${noMatchReason.name}. ${noMatchReason.reason}`;
-        } else if (noMatchReason?.type === 'ruleEvidence') {
-          searchExplanation = answerText.ruleEvidence;
+        } else if (noMatchReason?.type === 'objectiveFit') {
+          searchExplanation = answerText.objectiveFit;
         }
         parts.add([answerText.noMatch, searchExplanation].filter(Boolean).join(' '));
       }
@@ -128,5 +98,5 @@ export function formatSourcedReply(
   if (!parts.size && !cards.length && guidanceResults.includes('insufficient')) {
     parts.add(answerText.insufficientGuidance);
   }
-  return { answer: [...parts].join('\n\n'), games: cards, venueQuestions, clarificationReview, searchExplanation };
+  return { answer: [...parts].join('\n\n'), games: cards, searchExplanation };
 }

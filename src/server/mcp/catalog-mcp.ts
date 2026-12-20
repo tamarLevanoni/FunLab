@@ -42,7 +42,7 @@ function createCatalogServer(): McpServer {
   server.registerTool(
     'find_activity_candidates',
     {
-      description: 'Scan the catalog for games that meet required group constraints or have checks the group can confirm.',
+      description: 'Find games and fit notes, excluding documented conflicts with required conditions.',
       inputSchema: candidateInput,
       outputSchema: candidateOutput,
       annotations,
@@ -53,7 +53,7 @@ function createCatalogServer(): McpServer {
   server.registerTool(
     'check_activity_constraints',
     {
-      description: 'Check one game against known group limits and identify venue conditions that need confirmation.',
+      description: 'Check one game against the group details provided.',
       inputSchema: checkInput,
       outputSchema: checkOutput,
       annotations,

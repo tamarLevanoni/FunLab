@@ -2,7 +2,7 @@
 
 ## Activity records and guidance files
 
-The catalog supplies the rules and requirements for individual games. The optional `recommendedGrades` range uses school grade labels such as `Pre-K`, `K`, and `3`, with `null` for an open bound. A card with grade guidance alone keeps `recommendedAge` as `null`.
+The catalog stores each game's audience in `recommendedAge`. For a grade in a source or chat message, Pre-K means ages 4–5, K means 5–6, and grade 1 means 6–7. Add one year for each grade up to grade 12 (17–18). Use the youngest age of the first grade and the oldest age of the last grade. A `null` bound leaves that end open. An entirely `null` range means the source gives neither age nor grade. Converted grade ranges and stated ages use the same fit checks.
 
 The *Play It Fair!* import reviewed 81 activities and added 55 playable games. Eleven activities matched existing gameplay, including *The Human Knot* (*All Tangled Up*) and *Human Telephone* (*Telephone*). Fifteen cards stayed outside the catalog because they call for reflection, art projects, facilitated simulations, or a separate lesson. The chain-tag rules in *Octopus (Chain Tag)* warrant a separate record from the existing seaweed version. Ages, group sizes, venues, and durations follow the activity cards. Seven short games use the source’s time index for their duration.
 
