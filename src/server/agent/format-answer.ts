@@ -30,13 +30,6 @@ function gameCard({ activity, fitNotes = [] }: CatalogGame, showInstructions: bo
   return { ...details, materials: materialLabels(materials), fitNotes, showInstructions };
 }
 
-function formatGuidance(guidance?: Exclude<GuidanceResult, 'insufficient'>): string | undefined {
-  if (guidance === undefined) return undefined;
-  if (guidance === 'unavailable') return answerText.unavailableGuidance;
-  const { guideTitle, headingPath, recommendation } = guidance;
-  return `${[guideTitle, ...headingPath].join(' / ')}: “${recommendation}”`;
-}
-
 function formatNamedGameIssue(issue: NonNullable<CatalogResult['namedGameIssue']>): string {
   switch (issue.type) {
     case 'not_found':
@@ -89,14 +82,21 @@ export function formatSourcedReply(
       break;
   }
 
-  const guidanceResults = [catalog?.type === 'recommendations' ? catalog.result.guidance : undefined, guidance];
+  const guidanceResults = [guidance, catalog?.type === 'recommendations' ? catalog.result.guidance : undefined];
+  const guidanceCards: ChatReply['guidance'] = [];
+  const citedExcerpts = new Set<string>();
   for (const result of guidanceResults) {
-    if (result === 'insufficient') continue;
-    const text = formatGuidance(result);
-    if (text) parts.add(text);
+    if (!result || typeof result === 'string') continue;
+    const excerpt = `${result.sourceUrl}\n${result.recommendation}`;
+    if (citedExcerpts.has(excerpt)) continue;
+    citedExcerpts.add(excerpt);
+    guidanceCards.push({ action: result.action, sourceTitle: result.guideTitle, sourceUrl: result.sourceUrl });
   }
-  if (!parts.size && !cards.length && guidanceResults.includes('insufficient')) {
+  if (!guidanceCards.length && guidanceResults.includes('unavailable')) {
+    parts.add(answerText.unavailableGuidance);
+  }
+  if (!parts.size && !cards.length && !guidanceCards.length && guidanceResults.includes('insufficient')) {
     parts.add(answerText.insufficientGuidance);
   }
-  return { answer: [...parts].join('\n\n'), games: cards, searchExplanation };
+  return { answer: [...parts].join('\n\n'), games: cards, guidance: guidanceCards, searchExplanation };
 }

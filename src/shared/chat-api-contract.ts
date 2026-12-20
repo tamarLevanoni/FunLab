@@ -23,7 +23,17 @@ const gameCardSchema = z.object({
   showInstructions: z.boolean(),
 });
 
-const chatReplySchema = z.object({ answer: z.string(), games: z.array(gameCardSchema) });
+const guidanceCardSchema = z.object({
+  action: z.string().min(1),
+  sourceTitle: z.string().min(1),
+  sourceUrl: z.url({ protocol: /^https$/ }),
+});
+
+const chatReplySchema = z.object({
+  answer: z.string(),
+  games: z.array(gameCardSchema),
+  guidance: z.array(guidanceCardSchema),
+});
 export const chatResponseSchema = chatReplySchema.extend({ conversationId: z.uuid() });
 
 export type GameCard = z.infer<typeof gameCardSchema>;

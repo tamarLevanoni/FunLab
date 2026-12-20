@@ -7,7 +7,7 @@ FunLab helps teachers, facilitators, and caregivers find documented, screen-free
 - **Find games for a group.** Describe the children’s age or grade, group size, available time, equipment, setting, and any accessibility needs. FunLab uses the same age ranges for grades in chat and in game sources. Third grade means ages 8–9. Cards show group size, time, age, equipment, and setting where available. Space requirements and fit notes are visible without opening the card. Select **How to play** to reveal the documented instructions.
 - **Check a specific game or ask how to play.** Ask whether a named game fits the group, or request the documented rules for a game by name or by referring to an earlier suggestion. A direct request for rules opens the card’s instructions immediately.
 - **Share a game.** An open card links to a standalone game page in a new tab. The page shows the complete instructions, equipment, and space requirements from the catalog. Use **Copy game link** to share the page by its game ID.
-- **Ask for guidance.** Get advice on choosing, facilitating, or adapting an activity. When a guide supports the answer, FunLab shows a verified excerpt and names the source.
+- **Ask for guidance.** Get a practical suggestion for what to say or do, with a link to the guide below it. FunLab also searches for a game when play could help the group. Suggested games appear side by side and scroll horizontally on narrow screens.
 
 A short description of a group can start a search. Users can ask for game rules and facilitation advice in the same message. FunLab returns the part it can verify when the other part needs a clarification or a source is unavailable.
 

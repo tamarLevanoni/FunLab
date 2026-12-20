@@ -90,7 +90,7 @@ export default function Chat() {
         <h1 id="chat-title">{labels.title}</h1>
 
         <div className="turns" role="log" aria-label={labels.conversation}>
-          {turns.map(({ id, message: question, answer, games }) => (
+          {turns.map(({ id, message: question, answer, games, guidance }) => (
             <div className="turn" key={id}>
               <div className="message question">
                 <span>{labels.you}</span>
@@ -98,9 +98,22 @@ export default function Chat() {
               </div>
               <div className="message answer">
                 <span>FunLab</span>
+                {guidance.map(({ action, sourceTitle, sourceUrl }) => (
+                  <div className="guidance-card" key={`${sourceUrl}\n${action}`}>
+                    <p dir="auto">{action}</p>
+                    <a className="guidance-source" href={sourceUrl} target="_blank" rel="noopener noreferrer">
+                      Source: {sourceTitle}
+                    </a>
+                  </div>
+                ))}
                 {answer && <p dir="auto">{answer}</p>}
                 {games.length > 0 && (
-                  <div className="game-cards">
+                  <div
+                    className={games.length > 1 ? 'game-cards game-cards-row' : 'game-cards'}
+                    role="region"
+                    aria-label="Games"
+                    tabIndex={games.length > 1 ? 0 : undefined}
+                  >
                     {games.map((game) => (
                       <GameRecommendation key={game.id} game={game} hebrew={/\p{Script=Hebrew}/u.test(question)} />
                     ))}

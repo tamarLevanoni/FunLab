@@ -15,6 +15,7 @@ const maxPassageWords = 400;
 const sourceSchema = z.object({
   id: z.string().regex(/^[a-z0-9-]+$/),
   title: z.string().min(1),
+  url: z.url({ protocol: /^https$/ }),
   path: z.string().regex(/^guides\/[a-z0-9-]+\.md$/),
   mediaType: z.literal('text/markdown'),
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
@@ -149,10 +150,15 @@ function chunkGuide(guide: Source, source: string): Passage[] {
   return passages;
 }
 
-// Read the selected manifest entries and verify their local Markdown before chunking.
-export async function loadGuidePassages(guideId?: string): Promise<Passage[]> {
+export async function loadGuideSources(): Promise<Source[]> {
   const manifestText = await readFile(resolve(knowledgeDirectory, 'sources.json'), 'utf8');
   const { documents } = z.object({ documents: z.array(sourceSchema).min(1) }).parse(JSON.parse(manifestText));
+  return documents;
+}
+
+// Read the selected manifest entries and verify their local Markdown before chunking.
+export async function loadGuidePassages(guideId?: string): Promise<Passage[]> {
+  const documents = await loadGuideSources();
   const selected = guideId ? documents.filter(({ id }) => id === guideId) : documents;
   if (!selected.length) throw new Error(`Unknown guidance source: ${guideId}`);
 

@@ -3,6 +3,7 @@
     {
       "id": "cdc-milestone-moments",
       "title": "Milestone Moments Booklet",
+      "url": "https://www.cdc.gov/act-early/resources/milestone-moments-booklet.html",
       "path": "guides/cdc-milestone-moments.md",
       "mediaType": "text/markdown",
       "sha256": "6bb787a2f6f528cf65836ca60f99e0e84223c0c9c13191cfb94e0d9060efac43"
@@ -10,6 +11,7 @@
     {
       "id": "wisconsin-4h-ages-and-stages",
       "title": "Ages & Stages of 4-H Youth Development",
+      "url": "https://4h.extension.wisc.edu/files/2020/04/Ages_and_Stages-FINAL.pdf",
       "path": "guides/wisconsin-4h-ages-and-stages.md",
       "mediaType": "text/markdown",
       "sha256": "fd869747e61117fdfbf5f7bf156ab82219056bc9f2ab0f58ee37458fe0aec07f"
@@ -17,6 +19,7 @@
     {
       "id": "ncpmi-friendship-skills",
       "title": "Strategies for Supporting the Development of Friendship Skills",
+      "url": "https://www.challengingbehavior.org/document/strategies-for-supporting-the-development-of-friendship-skills/",
       "path": "guides/pyramid-model-friendship-skills.md",
       "mediaType": "text/markdown",
       "sha256": "a31c1394c4013946c32ba08ce4aa3b90a34c7df22764744eb0c3bffc9408dbbf"
@@ -24,6 +27,7 @@
     {
       "id": "playworks-skill-guide",
       "title": "Skill Development Game Guide",
+      "url": "https://www.playworks.org/resources/get-the-skill-development-game-guide/",
       "path": "guides/playworks-game-facilitation.md",
       "mediaType": "text/markdown",
       "sha256": "7335b6d7c8e9d9f6bdc7a40dd5a1d09fe88d92196d8b6780991af6fd9a511e0b"
@@ -31,6 +35,7 @@
     {
       "id": "equitas-play-it-fair-facilitation",
       "title": "Play It Fair! Human Rights Education Toolkit for Children",
+      "url": "https://equitas.org/wp-content/uploads/2021/08/Equitas-PIF-Toolkit-2008_En.pdf",
       "path": "guides/equitas-play-it-fair-facilitation.md",
       "mediaType": "text/markdown",
       "sha256": "73910c4e508d8008d3eca174320dda4b01d531431a6b3ca9445736daeb08bfe3"

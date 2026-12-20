@@ -172,9 +172,18 @@ test('natural requests choose the right plan and preserve the user’s goals', a
   });
 
   await t.test('a standalone advice question searches the guides', async () => {
-    const { intent } = await plan('איך לשלב ילדים ביישנים?');
-    assert.equal(intent.type, 'guidance');
+    const { intent } = await plan('איך לשלב ילדים ביישנים? רק עצת הנחיה, בלי להציע משחק.');
+    assert.equal(intent.type, 'adviceWithoutGames');
   });
+
+  for (const message of ['how to practice listening?', 'איך לשלב ילדים ביישנים?']) {
+    await t.test(`${message} looks for games and a facilitation tip`, async () => {
+      const { intent } = await plan(message);
+      assert.equal(intent.type, 'recommendGames');
+      assert.ok(intent.objectives.length > 0);
+      assert.ok(intent.guidanceQuery);
+    });
+  }
 
   await t.test('a rules question can return a guide tip in the same answer', async () => {
     const { reply } = await resolveTurn(
@@ -191,6 +200,9 @@ test('natural requests choose the right plan and preserve the user’s goals', a
     );
     assert.equal(reply.games[0]?.name, 'Four Corners');
     assert.equal(reply.games[0].showInstructions, true);
-    assert.match(reply.answer, /Skill Development Game Guide[^\n]+: “[^\n]*\bstop\b/i, reply.answer);
+    const tip = reply.guidance.find(({ sourceTitle }) => /Skill Development Game Guide/i.test(sourceTitle));
+    assert.ok(tip);
+    assert.match(tip.action, /\bstop\b/i);
+    assert.match(tip.sourceUrl, /^https:\/\/www\.playworks\.org\//);
   });
 });

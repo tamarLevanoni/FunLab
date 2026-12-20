@@ -45,6 +45,14 @@ test('missing guide evidence is shown only when there is nothing else to show', 
 
   const standalone = formatSourcedReply(undefined, 'insufficient');
   assert.equal(standalone.answer, 'I couldn’t find a supported answer in the available guides.');
+
+  const guide = {
+    action: 'Ask each player to listen until their partner finishes.',
+    guideTitle: 'Play guide', sourceUrl: 'https://example.com/guide', recommendation: 'Let the speaker finish.',
+  };
+  const mixed = formatSourcedReply({ type: 'recommendations', result: { games: [], guidance: 'unavailable' } }, guide);
+  assert.equal(mixed.answer, 'I couldn’t verify a match in the catalog.');
+  assert.deepEqual(mixed.guidance, [{ action: guide.action, sourceTitle: guide.guideTitle, sourceUrl: guide.sourceUrl }]);
 });
 
 function mockObjectiveReview(

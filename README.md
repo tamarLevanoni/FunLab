@@ -136,4 +136,4 @@ npm run rag:index -- playworks-skill-guide
 npm run rag:search -- "What signal should I teach children to start and stop a game?" playworks-skill-guide
 ```
 
-The search checks the six closest passages for evidence that answers the question. It prints up to three supporting passages with a verified excerpt, guide title, section ID, and source lines for each. The chat displays verified guide excerpts with their guide names. Run `npm run test:ranking` with the full index and Gemini key to check that guide evidence can change the ranking while required group limits still apply.
+The search checks the six closest passages for evidence that answers the question. It prints up to three supporting passages with a verified excerpt, a suggested facilitator action, and source details. The chat shows the action with a link to the guide. Run `npm run test:ranking` with the full index and Gemini key to check that guide evidence can change the ranking while required group limits still apply.

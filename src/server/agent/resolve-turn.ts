@@ -24,12 +24,12 @@ export async function resolveTurn(
   for (const field of withdrawnFacts) delete request[field];
   if (intent.type === 'recommendGames') request.objectives = intent.objectives;
   const state = { ...previous, request };
-  const { answer, games, searchExplanation } = intent.type === 'reply' ? { answer: intent.text, games: [] }
-    : intent.type === 'explainSearch' ? { answer: explainSearch(state), games: [] }
+  const { answer, games, guidance, searchExplanation } = intent.type === 'reply' ? { answer: intent.text, games: [], guidance: [] }
+    : intent.type === 'explainSearch' ? { answer: explainSearch(state), games: [], guidance: [] }
       : await resolveSourcedReply(state, intent, dependencies);
-  const reply: ChatReply = { answer, games };
+  const reply: ChatReply = { answer, games, guidance };
   // Keep the catalog text and card order available for follow-up references.
-  const assistant = [answer, ...games.map(({ name, instructions, constraints, fitNotes }) => [
+  const assistant = [...guidance.map(({ action, sourceTitle }) => `${action}\nSource: ${sourceTitle}`), answer, ...games.map(({ name, instructions, constraints, fitNotes }) => [
     `${name}\n${instructions}`,
     constraints?.length ? `Space requirements: ${constraints.join(', ')}` : undefined,
     fitNotes.length ? `Check before playing: ${fitNotes.join(' ')}` : undefined,
@@ -52,7 +52,7 @@ function explainSearch({ history }: ChatState): string {
 }
 
 async function resolveSourcedReply(state: ChatState, intent: SourcedIntent, dependencies: TurnDependencies) {
-  const query = intent.type === 'guidance' ? intent.query : intent.guidanceQuery;
+  const query = intent.type === 'adviceWithoutGames' ? intent.query : intent.guidanceQuery;
   const [catalog, guidance] = await Promise.allSettled([
     readCatalog(state, intent, dependencies),
     query ? dependencies.findGuidance(query) : undefined,
@@ -72,7 +72,7 @@ async function readCatalog(
   intent: SourcedIntent,
   { findGameIdeas, findGameRules }: TurnDependencies,
 ): Promise<CatalogAnswer | undefined> {
-  if (intent.type === 'guidance') return undefined;
+  if (intent.type === 'adviceWithoutGames') return undefined;
   if (intent.type === 'recommendGames') {
     const excludeActivityIds = state.history.flatMap(({ recommended, games = [] }) =>
       recommended ? games.map(({ id }) => id) : []);

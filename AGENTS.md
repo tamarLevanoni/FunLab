@@ -1,5 +1,9 @@
 # FunLab project instructions
 
+## Handling inaccuracies
+
+Assess whether an inaccuracy could materially affect what the user sees, decides, or can do. If it could, fix the underlying behavior with a general rule that also helps similar cases. Leave narrow inaccuracies with no material impact alone.
+
 ## Backward compatibility
 
 Maintain only the current implementation and specification. A change supersedes the previous behavior and contracts. Remove the code, tests, and documentation that exist solely to support the behavior it replaces.

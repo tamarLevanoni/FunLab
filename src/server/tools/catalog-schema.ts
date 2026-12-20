@@ -57,7 +57,7 @@ export const detailsOutput = z.strictObject({
 
 // Omitted constraint fields mean the group has not provided that information.
 const constraints = z.strictObject({
-  ageYears: ageRange.optional().describe('Youngest and oldest participant, in years.'),
+  ageYears: ageRange.optional().describe('Participant ages in years. For a single stated age, use that age for both bounds. Include it even when a headcount is given in the same phrase.'),
   participantCount: countRange.optional().describe('Smallest and largest group size to accommodate.'),
   availableMinutes: minuteRange.optional().describe('Play duration window. Max is the time limit. Min is the minimum desired play duration, or null if unspecified.'),
   availableMaterials: labels.optional().describe('Confirmed available equipment. An empty list means none.'),

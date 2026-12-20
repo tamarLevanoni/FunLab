@@ -46,13 +46,13 @@ test('each intent has its own fields and guidance can accompany a catalog reques
     { ...recommend, rankingQuery, guidanceQuery },
     { type: 'gameRules', game: { name: 'Four Corners' }, guidanceQuery },
     { type: 'gameRules', game: null, guidanceQuery },
-    { type: 'guidance', query: guidanceQuery },
+    { type: 'adviceWithoutGames', query: guidanceQuery },
   ]) {
     assert.ok(turnPlanSchema.safeParse({ ...emptyPlan, intent }).success);
   }
   for (const intent of [
     undefined,
-    [recommend, { type: 'guidance', query: guidanceQuery }],
+    [recommend, { type: 'adviceWithoutGames', query: guidanceQuery }],
     { type: 'reply', text: ' ' },
     { type: 'reply', text: 'Hello', guidanceQuery },
     { type: 'recommendGames', objectives: [] },
@@ -88,7 +88,7 @@ test('a priority-only turn makes the stored time required and preserves other pr
   const { generationConfig: { responseJsonSchema } } = JSON.parse(String(options.body));
   const { oneOf, anyOf } = responseJsonSchema.properties.intent;
   const variants: Array<{ properties: { type: { enum: string[] } } }> = oneOf ?? anyOf;
-  assert.deepEqual(variants.map(({ properties }) => properties.type.enum[0]), ['reply', 'explainSearch', 'recommendGames', 'gameRules', 'guidance']);
+  assert.deepEqual(variants.map(({ properties }) => properties.type.enum[0]), ['reply', 'explainSearch', 'recommendGames', 'gameRules', 'adviceWithoutGames']);
   assert.deepEqual(plan.updates, { preferredFields: ['environment'] });
   assert.deepEqual({ ...request, ...plan.updates }, {
     availableMinutes: { min: null, max: 10 }, environment: 'classroom', preferredFields: ['environment'],
@@ -147,8 +147,9 @@ test('short follow-ups retain context, and mixed questions preserve each availab
   const guide = {
     id: 'tip', guideId: 'guide', guideTitle: 'Play guide', sourcePath: 'guides/guide.md', headingPath: ['Joining In'],
     startLine: 1, endLine: 1, text: 'Invite children to watch a demonstration first.', recommendation: 'Invite children to watch a demonstration first.',
+    action: 'Ask the children, “Would you like to watch me show you first?”', sourceUrl: 'https://example.com/guide',
   };
-  const guideAnswer = 'Play guide / Joining In: “Invite children to watch a demonstration first.”';
+  const guidance = [{ action: guide.action, sourceTitle: guide.guideTitle, sourceUrl: guide.sourceUrl }];
   const aboutJoining = 'Include shy children in the game';
   const plans: Record<string, TurnPlan> = {
     [initial]: { ...emptyPlan, intent: { ...recommend, name: 'Four Corners' }, updates: {
@@ -167,7 +168,7 @@ test('short follow-ups retain context, and mixed questions preserve each availab
       ...emptyPlan, intent: { type: 'gameRules', game: { name: 'Octopus' }, guidanceQuery: 'Help shy children join' },
     },
     'בעצם 88': { ...emptyPlan, intent: recommend, updates: { participantCount: { min: 88, max: 88 } } },
-    'איך מלמדים לחכות לתור?': { ...emptyPlan, intent: { type: 'guidance', query: 'taking turns' } },
+    'רק עצה, איך מלמדים לחכות לתור?': { ...emptyPlan, intent: { type: 'adviceWithoutGames', query: 'taking turns' } },
     'מה החוקים של Four Corners, ואיך מנחים?': {
       ...emptyPlan, intent: { type: 'gameRules', game: { name: 'Four Corners' }, guidanceQuery: 'offline' },
     },
@@ -268,30 +269,31 @@ test('short follow-ups retain context, and mixed questions preserve each availab
 
       assert.deepEqual(await reply(correction), match.reply);
       assert.deepEqual(ideas.mock.calls[2].arguments[0], { ...confirmedFacts, participantCount: { min: 14, max: 14 } });
-      assert.deepEqual(await reply(mixed), { answer: guideAnswer, games: rulesReply.games });
+      assert.deepEqual(await reply(mixed), { answer: '', guidance, games: rulesReply.games });
       assert.deepEqual(rules.mock.calls[1].arguments, [{ activityId: gameId }]);
       assert.deepEqual(retrieve.mock.calls.map(({ arguments: args }) => args), [[aboutJoining]]);
 
-      const clarifyGame = `Which game would you like the rules for?\n\n${guideAnswer}`;
-      assert.equal(await answer('איך משחקים בו, ואיך עוזרים למשתתף חדש?'), clarifyGame);
-      assert.equal(await answer('איך משחקים בשלישי, ואיך מסבירים לילד חדש?'), clarifyGame);
+      const clarifyGame = { answer: 'Which game would you like the rules for?', guidance, games: [] };
+      assert.deepEqual(await reply('איך משחקים בו, ואיך עוזרים למשתתף חדש?'), clarifyGame);
+      assert.deepEqual(await reply('איך משחקים בשלישי, ואיך מסבירים לילד חדש?'), clarifyGame);
       assert.equal(rules.mock.callCount(), 2);
-      assert.equal(await answer('מה החוקים של Octopus, ואיך משלבים ילדים ביישנים?'),
-        `The activity catalog is unavailable right now.\n\n${guideAnswer}`);
+      assert.deepEqual(await reply('מה החוקים של Octopus, ואיך משלבים ילדים ביישנים?'), {
+        answer: 'The activity catalog is unavailable right now.', guidance, games: [],
+      });
       assert.deepEqual(await reply('מה החוקים של Four Corners, ואיך מנחים?'), {
-        answer: 'Professional guidance is unavailable right now.', games: rulesReply.games,
+        answer: 'Professional guidance is unavailable right now.', guidance: [], games: rulesReply.games,
       });
 
       await assert.rejects(send('בעצם 88'));
-      assert.equal(await answer('איך מלמדים לחכות לתור?'), guideAnswer);
-      assert.deepEqual(input('איך מלמדים לחכות לתור?').request.participantCount, { min: 14, max: 14 });
-      assert.ok(input('איך מלמדים לחכות לתור?').history.every(({ user }) => user !== 'בעצם 88'));
+      assert.deepEqual(await reply('רק עצה, איך מלמדים לחכות לתור?'), { answer: '', guidance, games: [] });
+      assert.deepEqual(input('רק עצה, איך מלמדים לחכות לתור?').request.participantCount, { min: 14, max: 14 });
+      assert.ok(input('רק עצה, איך מלמדים לחכות לתור?').history.every(({ user }) => user !== 'בעצם 88'));
 
       const holding = send('רק רגע');
       await holdEntered.promise;
       assert.deepEqual(await send('overlap'), { status: 'busy' });
       releaseHold.resolve();
-      assert.deepEqual(await holding, { status: 'answered', reply: { answer: 'Okay.', games: [] } });
+      assert.deepEqual(await holding, { status: 'answered', reply: { answer: 'Okay.', guidance: [], games: [] } });
     } finally {
       releaseHold.resolve();
       await Promise.allSettled([main.terminate('Finished testing'), separate.terminate('Finished testing')]);
