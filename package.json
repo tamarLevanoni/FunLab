@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit",
     "test:catalog": "tsx --test test/catalog-service.test.ts",
     "test:conversation": "tsx --test test/clarification.test.ts",
+    "test:conversation:local": "node --import tsx --test test/conversation-flow.test.ts",
     "test:ranking": "tsx --test test/guided-ranking.test.ts",
     "test:workflow": "tsx --test test/workflows.test.ts test/chat-retry.test.ts",
     "temporal:worker": "tsx scripts/temporal-worker.ts",
