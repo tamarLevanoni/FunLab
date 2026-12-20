@@ -6,6 +6,7 @@ import type { ChatRequest, ChatResponse } from '@/shared/chat-api-contract';
 const labels = {
   title: 'What can your group play?',
   label: 'Tell us about your group',
+  followUpLabel: 'Message',
   placeholder: 'For example, 12 eight-year-olds in a classroom for 10 minutes',
   send: 'Send',
   sending: 'Sending…',
@@ -27,6 +28,7 @@ export default function Chat() {
   const [conversationId, setConversationId] = useState<string>();
   const [isSending, setIsSending] = useState(false);
   const [error, setError] = useState<'send' | 'expired' | null>(null);
+  const isFirstRequest = turns.length === 0;
 
   // Send the new message with its conversation ID and handle a lost server session.
   async function sendMessage(event: FormEvent<HTMLFormElement>) {
@@ -99,14 +101,15 @@ export default function Chat() {
         </div>
 
         <form onSubmit={sendMessage}>
-          <label htmlFor="message">{labels.label}</label>
+          {isFirstRequest && <label htmlFor="message">{labels.label}</label>}
           <div className="composer">
             <input
               id="message"
               name="message"
               type="text"
               dir="auto"
-              placeholder={labels.placeholder}
+              aria-label={isFirstRequest ? undefined : labels.followUpLabel}
+              placeholder={isFirstRequest ? labels.placeholder : undefined}
               value={message}
               onChange={(event) => setMessage(event.target.value)}
               readOnly={isSending}

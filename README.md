@@ -18,6 +18,21 @@ To enable professional guidance, build the index once from the FunLab folder. Th
 docker compose run --rm --no-deps worker npm run rag:index
 ```
 
+### Develop the chat in Docker
+
+Build the development image for the chat, then leave Watch running in a terminal. Saving files in `src/` updates the chat at [localhost:3000](http://localhost:3000).
+
+```sh
+docker compose -f compose.yaml -f compose.dev.yaml build app
+docker compose -f compose.yaml -f compose.dev.yaml up --watch
+```
+
+After changing the Worker, rebuild it explicitly from another terminal. Open a fresh chat after an incompatible Workflow or Activity change.
+
+```sh
+docker compose up --build --no-deps -d worker
+```
+
 ### Stop or check Docker
 
 ```sh
