@@ -18,6 +18,7 @@ export type ConversationTurn = {
   assistant: string;
   games?: GameReference[];
   venueQuestion?: VenueRequirement & { venueRevision: number };
+  searchExplanation?: string | null;
 };
 
 export type ChatState = {
@@ -30,8 +31,8 @@ export type TurnContext = ChatState & { message: string };
 
 export function conversationMessages({ message, request, history, venueRevision }: TurnContext): ModelMessage[] {
   const messages: ModelMessage[] = [];
-  const catalogReferences = history.flatMap(({ games, venueQuestion }, index) => games || venueQuestion
-    ? [{ turn: index + 1, games, venueQuestion }]
+  const catalogReferences = history.flatMap(({ games, venueQuestion, searchExplanation }, index) => games || venueQuestion || searchExplanation
+    ? [{ turn: index + 1, games, venueQuestion, searchExplanation: searchExplanation ?? undefined }]
     : []);
   for (const { user, assistant } of history) {
     messages.push({ role: 'user', content: user }, { role: 'assistant', content: assistant });

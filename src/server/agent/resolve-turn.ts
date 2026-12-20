@@ -11,7 +11,7 @@ type TurnDependencies = {
   findGameRules: typeof findGameRules;
   findGuidance: typeof findGuidance;
 };
-type SourcedIntent = Exclude<TurnIntent, { type: 'reply' }>;
+type SourcedIntent = Exclude<TurnIntent, { type: 'reply' | 'explainSearch' }>;
 
 export async function resolveTurn(
   message: string,
@@ -21,10 +21,12 @@ export async function resolveTurn(
   const plan = await dependencies.interpretMessage({ ...previous, message });
   const { invalidConfirmation, ...state } = applyFacts(previous, plan);
   const { intent } = plan;
-  const { answer, games, venueQuestion } = invalidConfirmation
-    ? { answer: 'Which requirement are you confirming for the current play area?', games: [], venueQuestion: undefined }
-    : intent.type === 'reply' ? { answer: intent.text, games: [], venueQuestion: undefined }
-      : await resolveSourcedReply(state, intent, dependencies);
+  const { answer, games, venueQuestion, searchExplanation } = invalidConfirmation
+    ? { answer: 'Which requirement are you confirming for the current play area?', games: [] }
+    : intent.type === 'reply' ? { answer: intent.text, games: [] }
+      : intent.type === 'explainSearch'
+        ? { answer: explainSearch(state), games: [] }
+        : await resolveSourcedReply(state, intent, dependencies);
   const reply: ChatReply = { answer, games };
   // Keep the catalog text and card order available for follow-up references.
   const assistant = [answer, ...games.map(({ name, instructions, unmetPreferences, guideEvidence }) => [
@@ -39,14 +41,24 @@ export async function resolveTurn(
       assistant,
       games: games.length ? games.map(({ id, name }) => ({ id, name })) : undefined,
       venueQuestion,
+      searchExplanation,
     }] },
   };
 }
 
+function explainSearch({ history }: ChatState): string {
+  return history.findLast(({ searchExplanation }) => searchExplanation !== undefined)?.searchExplanation
+    ?? 'Which search or requirement would you like me to explain?';
+}
+
 function applyFacts(state: ChatState, { updates, venueConfirmations, intent }: TurnPlan) {
   const { venueChanged, withdrawnFacts = [], ...facts } = updates;
-  const moved = venueChanged || withdrawnFacts.includes('environment')
-    || (facts.environment !== undefined && facts.environment !== state.request.environment);
+  const environment = facts.environment;
+  const previousEnvironment = state.request.environment;
+  const environmentChanged = typeof environment === 'object'
+    ? typeof previousEnvironment !== 'object' || environment.other !== previousEnvironment.other
+    : environment !== undefined && environment !== previousEnvironment;
+  const moved = venueChanged || withdrawnFacts.includes('environment') || environmentChanged;
   const request = { ...state.request, ...facts };
   for (const field of withdrawnFacts) delete request[field];
   if (intent.type === 'recommendGames') request.objectives = intent.objectives;

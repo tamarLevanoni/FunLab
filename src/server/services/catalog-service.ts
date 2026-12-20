@@ -14,8 +14,11 @@ export type CatalogGame = {
 
 export type CatalogResult = {
   games: CatalogGame[];
-  clarification?: { field: 'participantCount' } | { field: 'venueCondition'; venue: VenueRequirement };
+  clarification?: { field: 'participantCount' }
+    | { field: 'availableMaterials'; materials: string[] }
+    | { field: 'venueCondition'; venue: VenueRequirement };
   namedGameIssue?: NamedGameIssue;
+  noMatchReason?: { type: 'groupFit'; name: string; reason: string } | { type: 'ruleEvidence' };
   guidance?: GuidanceResult;
 };
 
@@ -161,7 +164,7 @@ export async function findGameIdeas(
   ]);
   if (catalog.status === 'rejected') throw catalog.reason;
 
-  const { candidates, namedGame } = catalog.value;
+  const { candidates, namedGame, rejectionExample } = catalog.value;
   const passages = retrieval.status === 'fulfilled' ? retrieval.value : [];
   const rankingPassage = passages.find(({ criterion }) => criterion !== undefined);
   const criterion = rankingPassage?.criterion;
@@ -177,6 +180,7 @@ export async function findGameIdeas(
   const scored = candidates.map((candidate) => ({ candidate, score: retrievalScore(candidate, objectives, !name) }));
   scored.sort((left, right) => right.score - left.score
     || left.candidate.unmetPreferences.length - right.candidate.unmetPreferences.length
+    || Number(left.candidate.activity.materials === null) - Number(right.candidate.activity.materials === null)
     || left.candidate.activity.name.localeCompare(right.candidate.activity.name, 'en'));
   const ranked = scored.map(({ candidate }) => candidate);
   const confirmed = ranked.filter(({ clarification }) => !clarification);
@@ -200,10 +204,17 @@ export async function findGameIdeas(
       field: 'venueCondition', venue: { game: { id, name }, condition },
     } };
   }
-  if (closest?.clarification?.field === 'participantCount') {
-    return { games: [], guidance, clarification: { field: 'participantCount' } };
+  if (closest?.clarification) return { games: [], guidance, clarification: closest.clarification };
+
+  const namedGameIssue = explainNamedGame(namedGame, objectives);
+  if (namedGameIssue) return { games: [], guidance, namedGameIssue };
+
+  if (candidates.length && objectives.some(({ priority }) => priority === 'required')) {
+    return { games: [], guidance, noMatchReason: { type: 'ruleEvidence' } };
   }
-  return { games: [], guidance, namedGameIssue: explainNamedGame(namedGame, objectives) };
+  return { games: [], guidance, noMatchReason: rejectionExample && {
+    type: 'groupFit', name: rejectionExample.name, reason: rejectionExample.blocker.reason,
+  } };
 }
 
 function explainNamedGame(

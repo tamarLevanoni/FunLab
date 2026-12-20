@@ -4,23 +4,40 @@ export const grades = ['Pre-K', 'K', '1', '2', '3', '4', '5', '6', '7', '8', '9'
 const grade = z.enum(grades);
 const label = z.string().trim().min(1);
 const labels = z.array(label);
-const numberRange = z.strictObject({
-  min: z.number().nonnegative().nullable(),
-  max: z.number().nonnegative().nullable(),
-});
+const nonnegative = z.number().nonnegative();
+function numberRange(bound: z.ZodNumber) {
+  return z.strictObject({ min: bound.nullable(), max: bound.nullable() }).refine(
+    ({ min, max }) => (min !== null || max !== null) && (min === null || max === null || min <= max),
+    'Give at least one bound, with the minimum no greater than the maximum.',
+  );
+}
+const gradeRange = z.strictObject({ min: grade.nullable(), max: grade.nullable() }).refine(
+  ({ min, max }) => (min !== null || max !== null)
+    && (min === null || max === null || grades.indexOf(min) <= grades.indexOf(max)),
+  'Give at least one grade bound, in school order.',
+);
 
-// Catalog records use null for undocumented facts. An empty list can represent a confirmed absence.
+const venue = z.enum(['classroom', 'indoor', 'parlor', 'outdoor', 'playground', 'gymnasium', 'seashore']);
+const requestedVenue = z.union([venue, z.strictObject({ other: label })])
+  .describe('Map synonyms to the catalog venue. Use gymnasium for “gym” and classroom for “in class”. Use other for a setting outside the list.');
+const material = z.union([
+  label,
+  z.strictObject({ label, alternatives: labels.min(2) }),
+  z.strictObject({ label, optional: z.literal(true) }),
+]);
+
+// A null range is undocumented. A null bound within a range leaves that side open.
 export const activitySchema = z.strictObject({
   id: label,
   name: label,
   instructions: label,
   tags: labels,
-  recommendedAge: numberRange.nullable(),
-  recommendedGrades: z.strictObject({ min: grade.nullable(), max: grade.nullable() }).nullable(),
-  participantCount: numberRange.nullable(),
-  durationMinutes: numberRange.nullable(),
-  materials: labels.nullable(),
-  environments: labels.nullable(),
+  recommendedAge: numberRange(nonnegative).nullable(),
+  recommendedGrades: gradeRange.nullable(),
+  participantCount: numberRange(z.number().int().positive()).nullable(),
+  durationMinutes: numberRange(nonnegative).nullable(),
+  materials: z.array(material).nullable(),
+  environments: z.array(venue).nullable(),
   constraints: labels.nullable(),
 });
 
@@ -50,7 +67,7 @@ const constraints = z.strictObject({
   participantCount: z.number().int().positive().optional(),
   availableMinutes: z.number().nonnegative().optional().describe('Maximum time available for play.'),
   availableMaterials: labels.optional().describe('Confirmed available equipment. An empty list means none.'),
-  environment: label.optional().describe('Documented venue label, such as classroom or outdoor.'),
+  environment: requestedVenue.optional(),
   venueConditions: z.record(label, z.boolean()).optional()
     .describe('Confirmed conditions keyed by the exact wording in the activity record.'),
   accessibilityNeeds: labels.optional().describe('Explicit access needs that require supporting evidence.'),
@@ -101,14 +118,17 @@ export const candidateOutput = z.strictObject({
     clarification: z.union([
       z.strictObject({ field: z.literal('venueCondition'), condition: label }),
       z.strictObject({ field: z.literal('participantCount') }),
+      z.strictObject({ field: z.literal('availableMaterials'), materials: labels.min(1) }),
     ]).optional(),
   })),
   namedGame: z.discriminatedUnion('status', [
     z.strictObject({ status: z.literal('found'), name: label, blocker: checkSchema.optional() }),
     z.strictObject({ status: z.enum(['not_found', 'ambiguous']), name: label }),
   ]).optional(),
+  rejectionExample: z.strictObject({ name: label, blocker: checkSchema }).optional(),
 });
 
 export type Activity = z.infer<typeof activitySchema>;
 export type Grade = (typeof grades)[number];
+export type RequestedVenue = z.infer<typeof requestedVenue>;
 export type Check = z.infer<typeof checkSchema>;

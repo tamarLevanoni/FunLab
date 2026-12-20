@@ -5,7 +5,7 @@ import { formatSourcedReply } from '../src/server/agent/format-answer';
 import { resolveTurn } from '../src/server/agent/resolve-turn';
 import { withCatalogClient } from '../src/server/mcp/catalog-mcp';
 import { findGameIdeas, findGameRules, reviewRankedCandidates } from '../src/server/services/catalog-service';
-import { candidateOutput, checkOutput, type Activity } from '../src/server/tools/catalog-schema';
+import { activitySchema, candidateOutput, checkInput, checkOutput, type Activity } from '../src/server/tools/catalog-schema';
 
 const requiredObjective = { description: 'Players take turns.', priority: 'required' as const, searchTerms: ['take turns'] };
 const guideObjective = { description: 'Guide evidence: Pair work.', priority: 'preferred' as const, searchTerms: ['partner'] };
@@ -123,9 +123,64 @@ test('an open search shortlists similar wording and still requires a real quote'
     return [other, similar].map(({ gameNumber }) => ({ gameNumber, objectiveNumber: 1, evidence }));
   });
 
-  const result = await findGameIdeas({ objectives: [{ ...requiredObjective, userWording: 'משחק בתורות' }] });
+  const result = await findGameIdeas({
+    participantCount: 12, availableMaterials: ['paper', 'pencils'],
+    objectives: [{ ...requiredObjective, userWording: 'משחק בתורות' }],
+  });
   assert.deepEqual(result.games.map(({ activity }) => activity.name), ['Pictures to Order']);
   assert.equal(review.mock.callCount(), 1);
+});
+
+test('open bounds, audience measures, and missing group size use documented evidence', async () => {
+  const name = 'Animal Farm';
+  const venueConditions = { 'playworks-skill-guide-animal-farm': { 'safe boundaries and room for the group to move': true } };
+  const facts = { name, ageYears: 8, grade: '3' as const, venueConditions };
+  assert.equal((await findGameIdeas(facts)).clarification?.field, 'participantCount');
+  assert.equal((await findGameIdeas({ ...facts, participantCount: 12 })).games[0]?.activity.name, name);
+  assert.match((await findGameIdeas({ ...facts, participantCount: 4 })).namedGameIssue?.type ?? '', /groupFit/);
+
+  const openGrade = await findGameIdeas({ name: 'Superstar', grade: '5', participantCount: 12 });
+  assert.equal(openGrade.games[0]?.activity.name, 'Superstar');
+  const knownAge = await findGameIdeas({
+    name: 'Keep Moving', ageYears: 14, grade: '8', participantCount: 20, environment: 'classroom',
+  });
+  assert.equal(knownAge.games[0]?.activity.name, 'Keep Moving');
+  const rejected = await findGameIdeas({ ageYears: 0, environment: 'classroom' });
+  assert.equal(rejected.games.length, 0);
+  assert.equal(rejected.noMatchReason?.type, 'groupFit');
+});
+
+test('equipment alternatives, optional items, and venue categories are checked explicitly', async () => {
+  async function checks(activityId: string, constraints: Parameters<typeof checkInput.parse>[0]) {
+    return withCatalogClient(async (client) => {
+      const result = await client.callTool({ name: 'check_activity_constraints', arguments: { activityId, constraints } });
+      return checkOutput.parse(result.structuredContent).checks;
+    });
+  }
+  const arena = 'playworks-skill-guide-arena-flag-tag';
+  assert.equal((await checks(arena, { availableMaterials: ['bandanas'] }))[0].status, 'supported');
+  assert.equal((await checks(arena, { availableMaterials: ['20 bandanas'] }))[0].status, 'supported');
+  assert.equal((await checks(arena, { availableMaterials: [] }))[0].status, 'conflicting');
+  const saturn = 'equitas-play-it-fair-from-saturn-to-jupiter';
+  assert.equal((await checks(saturn, { availableMaterials: ['1 backpack'] }))[0].status, 'unknown');
+  assert.equal((await checks(saturn, { availableMaterials: ['4 backpacks'] }))[0].status, 'supported');
+  const zoo = 'hop-skip-physical-literacy-loose-at-the-zoo';
+  assert.equal((await checks(zoo, { availableMaterials: ['two ropes'] }))[0].status, 'supported');
+  const pacman = 'playworks-skill-guide-pacman-tag';
+  assert.equal((await checks(pacman, { environment: 'gymnasium' }))[0].status, 'supported');
+  assert.equal((await checks(pacman, { environment: 'indoor' }))[0].status, 'unknown');
+  assert.equal((await checks(pacman, { environment: 'classroom' }))[0].status, 'unknown');
+  assert.equal((await checks(pacman, { environment: { other: 'library' } }))[0].status, 'unknown');
+  assert.equal(checkInput.safeParse({ activityId: pacman, constraints: { environment: 'gym' } }).success, false);
+
+  const facts = { name: 'Arena Flag Tag', participantCount: 12,
+    venueConditions: { [arena]: { 'large marked area': true } } };
+  assert.equal((await findGameIdeas(facts)).clarification?.field, 'availableMaterials');
+  assert.equal((await findGameIdeas({ ...facts, availableMaterials: ['bandanas'] })).games[0]?.activity.id, arena);
+
+  const activity = game(1, turnRule).activity;
+  assert.equal(activitySchema.safeParse({ ...activity, recommendedAge: { min: 14, max: 8 } }).success, false);
+  assert.equal(activitySchema.safeParse({ ...activity, participantCount: { min: 2.5, max: null } }).success, false);
 });
 
 test('guide terms add up to four games without displacing the twenty request candidates', async (t) => {

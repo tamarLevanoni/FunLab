@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { cache } from 'react';
+import { materialLabels } from '@/server/agent/format-answer';
 import { findGameRules } from '@/server/services/catalog-service';
 import CopyGameLink from '@/ui/CopyGameLink';
 import GameFacts from '@/ui/GameFacts';
@@ -26,7 +27,8 @@ export async function generateMetadata({ params }: GamePageProps): Promise<Metad
 export default async function GamePage({ params }: GamePageProps) {
   const { id } = await params;
   const game = await readGame(id);
-  const { name, instructions, materials, environments, constraints } = game;
+  const { name, instructions, environments, constraints } = game;
+  const materials = materialLabels(game.materials);
 
   return (
     <main className="shell">

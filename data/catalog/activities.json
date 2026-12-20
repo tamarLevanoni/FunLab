@@ -1492,7 +1492,15 @@
     "durationMinutes": null,
     "materials": [
       "paper",
-      "writing or drawing tool"
+      {
+        "label": "writing or drawing tool",
+        "alternatives": [
+          "writing tool",
+          "drawing tool",
+          "pencil",
+          "pen"
+        ]
+      }
     ],
     "environments": null,
     "constraints": null
@@ -1520,7 +1528,15 @@
     "durationMinutes": null,
     "materials": [
       "paper",
-      "writing or drawing tool"
+      {
+        "label": "writing or drawing tool",
+        "alternatives": [
+          "writing tool",
+          "drawing tool",
+          "pencil",
+          "pen"
+        ]
+      }
     ],
     "environments": null,
     "constraints": null
@@ -4003,7 +4019,9 @@
     },
     "materials": [],
     "environments": null,
-    "constraints": null
+    "constraints": [
+      "safe boundaries and room for the group to move"
+    ]
   },
   {
     "id": "playworks-skill-guide-animal-tag",
@@ -4054,7 +4072,14 @@
       "max": 20
     },
     "materials": [
-      "flags, jerseys, or bandanas"
+      {
+        "label": "flags, jerseys, or bandanas",
+        "alternatives": [
+          "flags",
+          "jerseys",
+          "bandanas"
+        ]
+      }
     ],
     "environments": null,
     "constraints": [
@@ -4085,7 +4110,13 @@
     },
     "materials": [
       "basketball",
-      "cones or chalk"
+      {
+        "label": "cones or chalk",
+        "alternatives": [
+          "cones",
+          "chalk"
+        ]
+      }
     ],
     "environments": null,
     "constraints": [
@@ -4141,7 +4172,13 @@
       "max": 5
     },
     "materials": [
-      "cones or chalk"
+      {
+        "label": "cones or chalk",
+        "alternatives": [
+          "cones",
+          "chalk"
+        ]
+      }
     ],
     "environments": null,
     "constraints": [
@@ -4229,7 +4266,13 @@
       "max": 10
     },
     "materials": [
-      "small soft object or ball"
+      {
+        "label": "small soft object or ball",
+        "alternatives": [
+          "small soft object",
+          "ball"
+        ]
+      }
     ],
     "environments": null,
     "constraints": null
@@ -4499,7 +4542,13 @@
     },
     "materials": [
       "two soft dodgeballs",
-      "flags or jerseys",
+      {
+        "label": "flags or jerseys",
+        "alternatives": [
+          "flags",
+          "jerseys"
+        ]
+      },
       "chalk",
       "ruler and twine"
     ],
@@ -4561,7 +4610,13 @@
       "max": 10
     },
     "materials": [
-      "assorted colored markers or objects"
+      {
+        "label": "assorted colored markers or objects",
+        "alternatives": [
+          "assorted colored markers",
+          "assorted colored objects"
+        ]
+      }
     ],
     "environments": null,
     "constraints": null
@@ -4677,7 +4732,13 @@
     },
     "materials": [
       "cones",
-      "beanbags or batons"
+      {
+        "label": "beanbags or batons",
+        "alternatives": [
+          "beanbags",
+          "batons"
+        ]
+      }
     ],
     "environments": null,
     "constraints": [
@@ -4735,8 +4796,20 @@
     },
     "materials": [
       "kickballs",
-      "bases or cones",
-      "basket or hoop"
+      {
+        "label": "bases or cones",
+        "alternatives": [
+          "bases",
+          "cones"
+        ]
+      },
+      {
+        "label": "basket or hoop",
+        "alternatives": [
+          "basket",
+          "hoop"
+        ]
+      }
     ],
     "environments": null,
     "constraints": [
@@ -5045,7 +5118,13 @@
       "max": 10
     },
     "materials": [
-      "two distinguishable balls or soft objects"
+      {
+        "label": "two distinguishable balls or soft objects",
+        "alternatives": [
+          "two distinguishable balls",
+          "two distinguishable soft objects"
+        ]
+      }
     ],
     "environments": null,
     "constraints": null
@@ -5422,7 +5501,14 @@
       "max": 10
     },
     "materials": [
-      "chairs, cones, or place markers"
+      {
+        "label": "chairs, cones, or place markers",
+        "alternatives": [
+          "chairs",
+          "cones",
+          "place markers"
+        ]
+      }
     ],
     "environments": null,
     "constraints": [
@@ -5570,7 +5656,14 @@
       "max": 10
     },
     "materials": [
-      "rope, hoops, or floor tape"
+      {
+        "label": "rope, hoops, or floor tape",
+        "alternatives": [
+          "rope",
+          "hoops",
+          "floor tape"
+        ]
+      }
     ],
     "environments": null,
     "constraints": [
@@ -5602,7 +5695,13 @@
     },
     "materials": [
       "kickball",
-      "bases or cones"
+      {
+        "label": "bases or cones",
+        "alternatives": [
+          "bases",
+          "cones"
+        ]
+      }
     ],
     "environments": null,
     "constraints": [
@@ -5844,7 +5943,13 @@
       "kickball",
       "football",
       "flying disc",
-      "cones or bases"
+      {
+        "label": "cones or bases",
+        "alternatives": [
+          "cones",
+          "bases"
+        ]
+      }
     ],
     "environments": null,
     "constraints": [
@@ -5901,7 +6006,13 @@
     },
     "materials": [
       "paper",
-      "pencils or pens",
+      {
+        "label": "pencils or pens",
+        "alternatives": [
+          "pencils",
+          "pens"
+        ]
+      },
       "tape"
     ],
     "environments": null,
@@ -6111,7 +6222,13 @@
       "max": 10
     },
     "materials": [
-      "chalk or cones"
+      {
+        "label": "chalk or cones",
+        "alternatives": [
+          "chalk",
+          "cones"
+        ]
+      }
     ],
     "environments": null,
     "constraints": [
@@ -6143,7 +6260,13 @@
     },
     "materials": [
       "coin",
-      "beanbag or small ball",
+      {
+        "label": "beanbag or small ball",
+        "alternatives": [
+          "beanbag",
+          "small ball"
+        ]
+      },
       "chair"
     ],
     "environments": null,
@@ -6174,7 +6297,13 @@
       "max": 10
     },
     "materials": [
-      "playground ball or basketball"
+      {
+        "label": "playground ball or basketball",
+        "alternatives": [
+          "playground ball",
+          "basketball"
+        ]
+      }
     ],
     "environments": null,
     "constraints": [
@@ -6402,7 +6531,13 @@
       "max": 20
     },
     "materials": [
-      "one flat cone or marker per pair"
+      {
+        "label": "one flat cone or marker per pair",
+        "alternatives": [
+          "one flat cone per pair",
+          "one marker per pair"
+        ]
+      }
     ],
     "environments": [
       "indoor",
@@ -6523,7 +6658,13 @@
       "max": 15
     },
     "materials": [
-      "beanbag or another small marker"
+      {
+        "label": "beanbag or another small marker",
+        "alternatives": [
+          "beanbag",
+          "small marker"
+        ]
+      }
     ],
     "environments": [
       "indoor",
@@ -6701,8 +6842,20 @@
     },
     "materials": [
       "six hockey sticks",
-      "tennis ball or perforated ball",
-      "cones or chalk"
+      {
+        "label": "tennis ball or perforated ball",
+        "alternatives": [
+          "tennis ball",
+          "perforated ball"
+        ]
+      },
+      {
+        "label": "cones or chalk",
+        "alternatives": [
+          "cones",
+          "chalk"
+        ]
+      }
     ],
     "environments": null,
     "constraints": [
@@ -6788,7 +6941,14 @@
       "max": null
     },
     "materials": [
-      "movable floor markers, such as cardboard or carpet squares"
+      {
+        "label": "movable floor markers, such as cardboard or carpet squares",
+        "alternatives": [
+          "movable floor markers",
+          "cardboard squares",
+          "carpet squares"
+        ]
+      }
     ],
     "environments": null,
     "constraints": [
@@ -6878,7 +7038,13 @@
     },
     "materials": [
       "kickball",
-      "bases or cones"
+      {
+        "label": "bases or cones",
+        "alternatives": [
+          "bases",
+          "cones"
+        ]
+      }
     ],
     "environments": null,
     "constraints": [
@@ -7392,7 +7558,13 @@
     "participantCount": null,
     "durationMinutes": null,
     "materials": [
-      "simple obstacles or props",
+      {
+        "label": "simple obstacles or props",
+        "alternatives": [
+          "simple obstacles",
+          "props"
+        ]
+      },
       "toy bear"
     ],
     "environments": [
@@ -7551,7 +7723,13 @@
     "participantCount": null,
     "durationMinutes": null,
     "materials": [
-      "streamers or scarves",
+      {
+        "label": "streamers or scarves",
+        "alternatives": [
+          "streamers",
+          "scarves"
+        ]
+      },
       "music player"
     ],
     "environments": null,
@@ -7606,7 +7784,13 @@
     "participantCount": null,
     "durationMinutes": null,
     "materials": [
-      "blocks or tape",
+      {
+        "label": "blocks or tape",
+        "alternatives": [
+          "blocks",
+          "tape"
+        ]
+      },
       "spoons",
       "lightweight egg-shaped objects"
     ],
@@ -7732,7 +7916,13 @@
     "participantCount": null,
     "durationMinutes": null,
     "materials": [
-      "rope or tape"
+      {
+        "label": "rope or tape",
+        "alternatives": [
+          "rope",
+          "tape"
+        ]
+      }
     ],
     "environments": null,
     "constraints": [
@@ -7787,7 +7977,10 @@
     "durationMinutes": null,
     "materials": [
       "two ropes",
-      "optional animal pictures"
+      {
+        "label": "optional animal pictures",
+        "optional": true
+      }
     ],
     "environments": [
       "outdoor"
@@ -7920,7 +8113,13 @@
     "participantCount": null,
     "durationMinutes": null,
     "materials": [
-      "hoops or cardboard circles",
+      {
+        "label": "hoops or cardboard circles",
+        "alternatives": [
+          "hoops",
+          "cardboard circles"
+        ]
+      },
       "music player"
     ],
     "environments": [
@@ -7949,7 +8148,13 @@
     "participantCount": null,
     "durationMinutes": null,
     "materials": [
-      "masking tape or chalk"
+      {
+        "label": "masking tape or chalk",
+        "alternatives": [
+          "masking tape",
+          "chalk"
+        ]
+      }
     ],
     "environments": null,
     "constraints": [
@@ -8163,7 +8368,13 @@
     "durationMinutes": null,
     "materials": [
       "masking tape",
-      "shovels or wooden spoons for paddles"
+      {
+        "label": "shovels or wooden spoons for paddles",
+        "alternatives": [
+          "shovels",
+          "wooden spoons"
+        ]
+      }
     ],
     "environments": null,
     "constraints": [
@@ -8188,7 +8399,13 @@
     "participantCount": null,
     "durationMinutes": null,
     "materials": [
-      "matching paper or cardboard shapes",
+      {
+        "label": "matching paper or cardboard shapes",
+        "alternatives": [
+          "matching paper shapes",
+          "matching cardboard shapes"
+        ]
+      },
       "music player"
     ],
     "environments": null,
@@ -8241,8 +8458,20 @@
     "materials": [
       "beanbags",
       "bucket",
-      "low beam or floor marking",
-      "shark picture or puppet"
+      {
+        "label": "low beam or floor marking",
+        "alternatives": [
+          "low beam",
+          "floor marking"
+        ]
+      },
+      {
+        "label": "shark picture or puppet",
+        "alternatives": [
+          "shark picture",
+          "shark puppet"
+        ]
+      }
     ],
     "environments": null,
     "constraints": [
@@ -8267,7 +8496,13 @@
     "participantCount": null,
     "durationMinutes": null,
     "materials": [
-      "tape or rope"
+      {
+        "label": "tape or rope",
+        "alternatives": [
+          "tape",
+          "rope"
+        ]
+      }
     ],
     "environments": [
       "indoor",
@@ -8691,7 +8926,13 @@
       "max": 15
     },
     "materials": [
-      "newspaper sheets or chairs",
+      {
+        "label": "newspaper sheets or chairs",
+        "alternatives": [
+          "newspaper sheets",
+          "chairs"
+        ]
+      },
       "music playback"
     ],
     "environments": [
@@ -8762,7 +9003,13 @@
       "max": 20
     },
     "materials": [
-      "feathers or balloons"
+      {
+        "label": "feathers or balloons",
+        "alternatives": [
+          "feathers",
+          "balloons"
+        ]
+      }
     ],
     "environments": [
       "indoor",
@@ -8828,7 +9075,13 @@
     },
     "materials": [
       "small ball",
-      "beans or pebbles",
+      {
+        "label": "beans or pebbles",
+        "alternatives": [
+          "beans",
+          "pebbles"
+        ]
+      },
       "container"
     ],
     "environments": [
@@ -9029,7 +9282,13 @@
       "max": 20
     },
     "materials": [
-      "2 cones or backpacks"
+      {
+        "label": "2 cones or backpacks",
+        "alternatives": [
+          "2 cones",
+          "2 backpacks"
+        ]
+      }
     ],
     "environments": [
       "indoor",
@@ -9236,7 +9495,13 @@
       "max": 20
     },
     "materials": [
-      "numbered paper or card slips",
+      {
+        "label": "numbered paper or card slips",
+        "alternatives": [
+          "numbered paper slips",
+          "numbered card slips"
+        ]
+      },
       "pencils"
     ],
     "environments": [
@@ -9603,7 +9868,13 @@
       "max": 60
     },
     "materials": [
-      "stickers or cards in six colours",
+      {
+        "label": "stickers or cards in six colours",
+        "alternatives": [
+          "stickers in six colours",
+          "cards in six colours"
+        ]
+      },
       "group instruction cards"
     ],
     "environments": [
@@ -9672,7 +9943,13 @@
     },
     "materials": [
       "paper",
-      "markers or pens",
+      {
+        "label": "markers or pens",
+        "alternatives": [
+          "markers",
+          "pens"
+        ]
+      },
       "cones",
       "marker stick"
     ],
@@ -9844,7 +10121,13 @@
       "max": 20
     },
     "materials": [
-      "4 cones or backpacks"
+      {
+        "label": "4 cones or backpacks",
+        "alternatives": [
+          "4 cones",
+          "4 backpacks"
+        ]
+      }
     ],
     "environments": [
       "indoor",
@@ -10062,7 +10345,13 @@
       "max": 15
     },
     "materials": [
-      "large towels or sheets",
+      {
+        "label": "large towels or sheets",
+        "alternatives": [
+          "large towels",
+          "large sheets"
+        ]
+      },
       "ball"
     ],
     "environments": [
@@ -10420,7 +10709,13 @@
     "participantCount": null,
     "durationMinutes": null,
     "materials": [
-      "floor tape or pavement chalk"
+      {
+        "label": "floor tape or pavement chalk",
+        "alternatives": [
+          "floor tape",
+          "pavement chalk"
+        ]
+      }
     ],
     "environments": null,
     "constraints": [
@@ -10453,7 +10748,13 @@
       "max": 30
     },
     "materials": [
-      "paper or flipchart",
+      {
+        "label": "paper or flipchart",
+        "alternatives": [
+          "paper",
+          "flipchart"
+        ]
+      },
       "markers",
       "props",
       "children's rights prompts"

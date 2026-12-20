@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { z } from 'zod';
-import { activitySchema, grades, type Activity, type Check, type Grade } from './catalog-schema';
+import { activitySchema, grades, type Activity, type Check, type Grade, type RequestedVenue } from './catalog-schema';
 import type { candidateInput, candidateOutput, checkInput, checkOutput, detailsInput, detailsOutput, searchInput, searchOutput } from './catalog-schema';
 
 type Fit = Pick<Check, 'status' | 'reason'>;
@@ -60,17 +60,16 @@ function order(value: Bound): number {
   return typeof value === 'number' ? value : grades.indexOf(value);
 }
 
-// Check a value against documented bounds without assuming a missing bound is open-ended.
 function checkRange<T extends Bound>(range: Range<T>, value: T, label: string): Fit {
-  if (range?.min != null && order(value) < order(range.min)) {
+  if (range === null) return { status: 'unknown', reason: `The catalog does not document a ${label} range.` };
+  if (range.min !== null && order(value) < order(range.min)) {
     return { status: 'conflicting', reason: `${value} is below the documented ${label} minimum of ${range.min}.` };
   }
-  if (range?.max != null && order(value) > order(range.max)) {
+  if (range.max !== null && order(value) > order(range.max)) {
     return { status: 'conflicting', reason: `${value} exceeds the documented ${label} maximum of ${range.max}.` };
   }
-  if (range?.min == null || range.max == null) {
-    return { status: 'unknown', reason: `The catalog does not document a complete ${label} range.` };
-  }
+  if (range.min === null) return { status: 'supported', reason: `${value} is within the documented ${label} maximum of ${range.max}.` };
+  if (range.max === null) return { status: 'supported', reason: `${value} meets the documented ${label} minimum of ${range.min}.` };
   return { status: 'supported', reason: `${value} is within the documented range of ${range.min} to ${range.max}.` };
 }
 
@@ -91,26 +90,45 @@ function checkDuration(range: Activity['durationMinutes'], minutes: number): Fit
   return { status: 'unknown', reason: `${documented}, so I cannot confirm it fits in ${minutes} minutes.` };
 }
 
-// Check equipment while leaving compound requirements unresolved when names differ.
+function requiredMaterials(materials: NonNullable<Activity['materials']>) {
+  return materials.flatMap((item) => {
+    if (typeof item === 'string') return [{ label: item, choices: [item] }];
+    if ('optional' in item) return [];
+    return [{ label: item.label, choices: [item.label, ...item.alternatives] }];
+  });
+}
+
+function materialAmount(text: string) {
+  const label = text.toLowerCase();
+  const quantity = /^(\d+) (.+)$/.exec(label);
+  return quantity ? { item: quantity[2], count: Number(quantity[1]) } : { item: label, count: 1 };
+}
+
 function checkMaterials(required: Activity['materials'], available: string[]): Fit {
   if (required === null) return { status: 'unknown', reason: 'The catalog does not document equipment.' };
-  if (!required.length) return { status: 'supported', reason: 'The documented version requires no equipment.' };
-  if (!available.length) return { status: 'conflicting', reason: `The documented version requires: ${required.join('; ')}.` };
+  const requirements = requiredMaterials(required);
+  if (!requirements.length) return { status: 'supported', reason: 'The documented version requires no equipment.' };
+  if (!available.length) {
+    return { status: 'conflicting', reason: `The documented version requires: ${requirements.map(({ label }) => label).join('; ')}.` };
+  }
 
-  const supplies = new Set(available.map((item) => item.toLowerCase()));
-  const unconfirmed = required.filter((item) => !supplies.has(item.toLowerCase()));
+  const supplies = available.map(materialAmount);
+  const unconfirmed = requirements.filter(({ choices }) => !choices.some((choice) => {
+    const needed = materialAmount(choice);
+    return supplies.some(({ item, count }) => item === needed.item && count >= needed.count);
+  }));
   if (unconfirmed.length) {
-    return { status: 'unknown', reason: `Could not confirm the listed equipment: ${unconfirmed.join('; ')}.` };
+    return { status: 'unknown', reason: `Could not confirm the listed equipment: ${unconfirmed.map(({ label }) => label).join('; ')}.` };
   }
   return { status: 'supported', reason: 'The available equipment covers the documented list.' };
 }
 
-// Verify a venue only when the catalog explicitly lists that setting.
-function checkEnvironment(environments: Activity['environments'], environment: string): Fit {
-  if (environments?.some((venue) => venue.toLowerCase() === environment.toLowerCase())) {
+function checkEnvironment(environments: Activity['environments'], environment: RequestedVenue): Fit {
+  const label = typeof environment === 'string' ? environment : environment.other;
+  if (typeof environment === 'string' && environments?.includes(environment)) {
     return { status: 'supported', reason: `The catalog lists ${environment} as a suitable setting.` };
   }
-  return { status: 'unknown', reason: `The catalog does not verify suitability for ${environment}.` };
+  return { status: 'unknown', reason: `The catalog does not verify suitability for ${label}.` };
 }
 
 // Interpret an explicit answer about one documented venue condition.
@@ -136,13 +154,26 @@ export function checkActivityConstraints(
   return { activityId, status, checks };
 }
 
-function evaluateActivityConstraints(activity: Activity, constraints: z.infer<typeof checkInput>['constraints']): Check[] {
+function evaluateActivityConstraints(
+  activity: Activity,
+  constraints: z.infer<typeof checkInput>['constraints'],
+  preferred: ReadonlySet<string> = new Set(),
+): Check[] {
   const { ageYears, grade, participantCount, availableMinutes, availableMaterials, environment,
     venueConditions = {}, accessibilityNeeds = [] } = constraints;
   const checks: Check[] = [];
 
-  if (ageYears !== undefined) checks.push({ field: 'ageYears', ...checkRange(activity.recommendedAge, ageYears, 'age') });
-  if (grade !== undefined) checks.push({ field: 'grade', ...checkRange(activity.recommendedGrades, grade, 'grade') });
+  // Age and grade can describe the same audience. Use the documented measure when both are supplied.
+  const gradeCanStandForAge = grade !== undefined && activity.recommendedGrades
+    && (!preferred.has('grade') || preferred.has('ageYears'));
+  const ageCanStandForGrade = ageYears !== undefined && activity.recommendedAge
+    && (!preferred.has('ageYears') || preferred.has('grade'));
+  if (ageYears !== undefined && (activity.recommendedAge || !gradeCanStandForAge)) {
+    checks.push({ field: 'ageYears', ...checkRange(activity.recommendedAge, ageYears, 'age') });
+  }
+  if (grade !== undefined && (activity.recommendedGrades || !ageCanStandForGrade)) {
+    checks.push({ field: 'grade', ...checkRange(activity.recommendedGrades, grade, 'grade') });
+  }
   if (participantCount !== undefined) {
     checks.push({ field: 'participantCount', ...checkRange(activity.participantCount, participantCount, 'group size') });
   }
@@ -190,6 +221,7 @@ export function findActivityCandidates(
   const activities = name ? activitiesByName(catalog, name) : catalog;
   const candidates: Candidate[] = [];
   let namedGame: z.infer<typeof candidateOutput>['namedGame'];
+  let closestRejection: { name: string; blockers: Check[] } | undefined;
   if (name) {
     namedGame = activities.length === 1
       ? { status: 'found', name: activities[0].name }
@@ -200,33 +232,44 @@ export function findActivityCandidates(
       ...constraints,
       venueConditions: venueConditions?.[activity.id],
     }, preferred);
-    if ('candidate' in fit) candidates.push(fit.candidate);
-    else if (namedGame?.status === 'found') namedGame.blocker = fit.blocker;
+    if ('candidate' in fit) {
+      candidates.push(fit.candidate);
+    } else if (namedGame?.status === 'found') {
+      namedGame.blocker = fit.blockers[0];
+    } else if (!name && (!closestRejection || fit.blockers.length < closestRejection.blockers.length)) {
+      closestRejection = { name: activity.name, blockers: fit.blockers };
+    }
   }
-  return { candidates, namedGame };
+  return {
+    candidates,
+    namedGame,
+    rejectionExample: closestRejection && { name: closestRejection.name, blocker: closestRejection.blockers[0] },
+  };
 }
 
 function checkCandidate(
   activity: Activity,
   constraints: z.infer<typeof checkInput>['constraints'],
   preferred: ReadonlySet<string>,
-): { candidate: Candidate } | { blocker: Check } {
-  const checks = evaluateActivityConstraints(activity, constraints);
+): { candidate: Candidate } | { blockers: Check[] } {
+  const checks = evaluateActivityConstraints(activity, constraints, preferred);
   const required = checks.filter(({ field }) => !preferred.has(field));
-  const conflict = required.find(({ status }) => status === 'conflicting');
-  if (conflict) return { blocker: conflict };
-
   const unknown = required.filter(({ status }) => status === 'unknown');
-  const blocker = unknown.find(({ field, condition }) => field !== 'venueCondition' || !condition || !activity.constraints?.includes(condition));
-  if (blocker) return { blocker };
+  const blockers = [
+    ...required.filter(({ status }) => status === 'conflicting'),
+    ...unknown.filter(({ field, condition }) => field !== 'venueCondition' || !condition || !activity.constraints?.includes(condition)),
+  ];
+  if (blockers.length) return { blockers };
 
-  const countRange = activity.participantCount;
   const venueCondition = unknown[0]?.condition;
   let clarification: Candidate['clarification'];
-  if (constraints.participantCount === undefined && countRange?.min != null && countRange.max != null) {
+  if (constraints.participantCount === undefined && activity.participantCount && !preferred.has('participantCount')) {
     clarification = { field: 'participantCount' };
   } else if (venueCondition) {
     clarification = { field: 'venueCondition', condition: venueCondition };
+  } else if (constraints.availableMaterials === undefined && activity.materials && !preferred.has('availableMaterials')) {
+    const materials = requiredMaterials(activity.materials).map(({ label }) => label);
+    if (materials.length) clarification = { field: 'availableMaterials', materials };
   }
 
   const unmetPreferences = [...new Set(checks.filter(({ field, status }) => preferred.has(field) && status !== 'supported')

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import type { ActivityRequest, GameReference } from '../src/server/agent/conversation-state';
 import { interpretMessage } from '../src/server/agent/interpret-message';
 import { resolveTurn } from '../src/server/agent/resolve-turn';
-import type { findGameRules } from '../src/server/services/catalog-service';
+import { findGameIdeas, findGameRules } from '../src/server/services/catalog-service';
 import type { Activity } from '../src/server/tools/catalog-schema';
 
 test('short Hebrew turns keep the latest game order, group details and priorities', async (t) => {
@@ -86,4 +86,51 @@ test('short Hebrew turns keep the latest game order, group details and prioritie
   assert.deepEqual(search.mock.calls[2].arguments[0], { ...refinedRequest, participantCount: 16 });
   assert.match(corrected.state.history.at(-1)?.assistant ?? '', /Include movement/);
   assert.deepEqual(corrected.state.history.map(({ user }) => user), [group, priorities, rules, correction]);
+});
+
+test('an age-14 classroom request explains the missing group size and then suggests games', async (t) => {
+  const original = 'game for age 14, just for fun in classroom';
+  const recommend = { type: 'recommendGames', objectives: [], rankingQuery: null };
+  const originalKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+  process.env.GOOGLE_GENERATIVE_AI_API_KEY = 'test-key';
+  t.after(() => {
+    if (originalKey === undefined) delete process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+    else process.env.GOOGLE_GENERATIVE_AI_API_KEY = originalKey;
+  });
+  const respond: typeof fetch = async (_url, options) => {
+    const { contents } = JSON.parse(String(options?.body));
+    const { message, catalogReferences } = JSON.parse(contents.at(-1).parts[0].text);
+    const plan = message === original
+      ? { updates: { ageYears: 14, environment: 'classroom' }, intent: recommend }
+      : message === '20 students'
+        ? { updates: { participantCount: 20 }, intent: recommend }
+        : { updates: {}, intent: { type: 'explainSearch' } };
+    if (plan.intent.type === 'explainSearch') {
+      assert.match(catalogReferences.at(-1).searchExplanation, /number of players/i);
+    }
+    return Response.json({
+      candidates: [{
+        content: { role: 'model', parts: [{ text: JSON.stringify({ ...plan, venueConfirmations: [] }) }] },
+        finishReason: 'STOP',
+      }],
+    });
+  };
+  t.mock.method(globalThis, 'fetch', respond);
+  const search = t.mock.fn(findGameIdeas);
+  const dependencies = { interpretMessage, findGameIdeas: search, findGameRules, findGuidance: async () => [] };
+
+  const first = await resolveTurn(original, dependencies);
+  assert.deepEqual(first.reply, { answer: 'How many children will play?', games: [] });
+  const why = await resolveTurn('why?', dependencies, first.state);
+  const missing = await resolveTurn('what missing?', dependencies, why.state);
+  for (const { reply } of [why, missing]) assert.match(reply.answer, /number of players.*documented size/i);
+  assert.equal(search.mock.callCount(), 1);
+
+  const result = await resolveTurn('20 students', dependencies, missing.state);
+  assert.ok(result.reply.games.some(({ name }) => name === 'Keep Moving'), JSON.stringify(result.reply));
+  for (const game of result.reply.games) {
+    assert.ok(game.environments?.includes('classroom'));
+    assert.ok(game.recommendedAge && (game.recommendedAge.min ?? 0) <= 14 && (game.recommendedAge.max ?? Infinity) >= 14);
+    assert.ok(game.participantCount && (game.participantCount.min ?? 0) <= 20 && (game.participantCount.max ?? Infinity) >= 20);
+  }
 });

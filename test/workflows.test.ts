@@ -41,6 +41,7 @@ test('each intent has its own fields and guidance can accompany a catalog reques
   const guidanceQuery = 'How can children choose a turn?';
   for (const intent of [
     { type: 'reply', text: 'Which group will play?' },
+    { type: 'explainSearch' },
     recommend,
     { ...recommend, rankingQuery, guidanceQuery },
     { type: 'gameRules', game: { name: 'Four Corners' }, guidanceQuery },
@@ -87,7 +88,7 @@ test('a priority-only turn makes the stored time required and preserves other pr
   const { generationConfig: { responseJsonSchema } } = JSON.parse(String(options.body));
   const { oneOf, anyOf } = responseJsonSchema.properties.intent;
   const variants: Array<{ properties: { type: { enum: string[] } } }> = oneOf ?? anyOf;
-  assert.deepEqual(variants.map(({ properties }) => properties.type.enum[0]), ['reply', 'recommendGames', 'gameRules', 'guidance']);
+  assert.deepEqual(variants.map(({ properties }) => properties.type.enum[0]), ['reply', 'explainSearch', 'recommendGames', 'gameRules', 'guidance']);
   assert.deepEqual(plan.updates, { preferredFields: ['environment'] });
   assert.deepEqual({ ...request, ...plan.updates }, {
     availableMinutes: 10, environment: 'classroom', preferredFields: ['environment'],
