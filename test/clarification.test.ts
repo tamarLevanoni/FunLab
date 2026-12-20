@@ -3,6 +3,9 @@ import { test } from 'node:test';
 import { loadEnvConfig } from '@next/env';
 import { z } from 'zod';
 import { interpretMessage } from '../src/server/agent/interpret-message';
+import { resolveTurn } from '../src/server/agent/resolve-turn';
+import { findGuidance } from '../src/server/rag/guidance-index';
+import { findGameIdeas, findGameRules } from '../src/server/services/catalog-service';
 import { generateStructuredOutput } from '../src/server/services/gemini-service';
 import type { ChatRequest } from '../src/shared/chat-api-contract';
 
@@ -71,49 +74,76 @@ test('the chat explains how to check for four identifiable corners when the user
   assert.match(confirmed.answer, /These games fit the details you provided\.\s+Four Corners/);
 });
 
-test('natural requests preserve the user’s goals and use guidance when it can inform the choice', async (t) => {
+test('natural requests choose the right plan and preserve the user’s goals', async (t) => {
   loadEnvConfig(process.cwd(), true);
   const message = 'יש לי 12 ילדים שלא מכירים. איזה משחק יעזור להם להכיר?';
   const plan = (message: string) => interpretMessage({ message, request: {}, venueRevision: 0, history: [] });
 
+  await t.test('a greeting produces a direct reply', async () => {
+    const { intent } = await plan('שלום!');
+    assert.equal(intent.type, 'reply');
+    assert.match(intent.text, /\p{Script=Hebrew}/u);
+  });
+
   await t.test('a social goal and a later correction keep the same purpose', async () => {
     const first = await plan(message);
-    const choice = first.tools.find((tool) => tool.tool === 'recommendGames');
-    assert.ok(choice?.guideQuery);
+    const choice = first.intent;
+    assert.equal(choice.type, 'recommendGames');
+    assert.ok(choice.rankingQuery);
     assert.equal(first.updates.participantCount, 12);
     const objective = choice.objectives.find(({ userWording, priority }) => priority === 'required' && userWording.includes('להכיר'));
     assert.ok(objective, JSON.stringify(choice.objectives));
 
     const later = await interpretMessage({
-      message: 'בעצם יש 16 ילדים. איזה משחק יתאים?',
+      message: 'בעצם 16',
       request: { ...first.updates, objectives: choice.objectives },
       venueRevision: 0,
       history: [{ user: message, assistant: 'אחפש משחק שיעזור להם להכיר.' }],
     });
-    const updated = later.tools.find((tool) => tool.tool === 'recommendGames');
-    assert.ok(updated?.guideQuery);
+    const updated = later.intent;
+    assert.equal(updated.type, 'recommendGames');
+    assert.ok(updated.rankingQuery);
     assert.equal(later.updates.participantCount, 16);
     assert.ok(updated.objectives.some(({ userWording, priority }) => priority === 'required' && userWording.includes('להכיר')));
   });
 
-  await t.test('a request with logistics alone searches the catalog', async () => {
-    const { tools, updates } = await plan('יש לי 12 ילדים ו־10 דקות. אין ציוד. מה אפשר לשחק?');
-    assert.deepEqual(tools, [{ tool: 'recommendGames', objectives: [], guideQuery: null }]);
+  await t.test('a bare group description asks for ideas', async () => {
+    const { intent, updates } = await plan('12 בני 8 בכיתה, 10 דקות, בלי ציוד');
+    assert.equal(intent.type, 'recommendGames');
     assert.equal(updates.participantCount, 12);
+    assert.equal(updates.ageYears, 8);
+    assert.equal(updates.environment, 'classroom');
     assert.equal(updates.availableMinutes, 10);
     assert.deepEqual(updates.availableMaterials, []);
   });
 
   await t.test('required and preferred mechanics both survive', async () => {
-    const { tools } = await plan('I need a game with no elimination. Some movement would be nice.');
-    const choice = tools.find((tool) => tool.tool === 'recommendGames');
-    assert.equal(choice?.guideQuery, null);
-    assert.ok(choice.objectives.some(({ userWording, priority }) => priority === 'required' && /elimination/i.test(userWording)));
-    assert.ok(choice.objectives.some(({ userWording, priority }) => priority === 'preferred' && /movement/i.test(userWording)));
+    const { intent: choice } = await plan('בלי הדחות, עדיף עם תנועה');
+    assert.equal(choice.type, 'recommendGames');
+    assert.ok(choice.objectives.some(({ userWording, priority }) => priority === 'required' && userWording.includes('הדחות')));
+    assert.ok(choice.objectives.some(({ userWording, priority }) => priority === 'preferred' && userWording.includes('תנועה')));
   });
 
   await t.test('a standalone advice question searches the guides', async () => {
-    const { tools } = await plan('How can I help shy kids join in during a game?');
-    assert.deepEqual(tools.map(({ tool }) => tool), ['retrieveGuidance']);
+    const { intent } = await plan('איך לשלב ילדים ביישנים?');
+    assert.equal(intent.type, 'guidance');
+  });
+
+  await t.test('a rules question can return a guide tip in the same answer', async () => {
+    const { answer } = await resolveTurn(
+      'איך משחקים בראשון, ואיזה סימן כדאי ללמד כדי לעצור את המשחק?',
+      { interpretMessage, findGameIdeas, findGameRules, findGuidance },
+      {
+        request: { participantCount: 12, ageYears: 8, environment: 'classroom', availableMinutes: 10 },
+        venueRevision: 0,
+        history: [{
+          user: '12 בני 8 בכיתה, 10 דקות',
+          assistant: 'Try Four Corners or Silent Ball.',
+          games: [{ id: 'playworks-four-corners', name: 'Four Corners' }, { id: 'playworks-silent-ball', name: 'Silent Ball' }],
+        }],
+      },
+    );
+    assert.match(answer, /^Four Corners\n/);
+    assert.match(answer, /Skill Development Game Guide[^\n]+: “[^\n]*\bstop\b/i, answer);
   });
 });

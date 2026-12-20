@@ -1,0 +1,88 @@
+import type { ChatState } from './conversation-state';
+import { formatSourcedReply, type CatalogAnswer } from './format-answer';
+import type { interpretMessage, TurnIntent, TurnPlan } from './interpret-message';
+import type { findGuidance } from '../rag/guidance-index';
+import type { findGameIdeas, findGameRules } from '../services/catalog-service';
+
+type TurnDependencies = {
+  interpretMessage: typeof interpretMessage;
+  findGameIdeas: typeof findGameIdeas;
+  findGameRules: typeof findGameRules;
+  findGuidance: typeof findGuidance;
+};
+type SourcedIntent = Exclude<TurnIntent, { type: 'reply' }>;
+
+export async function resolveTurn(
+  message: string,
+  dependencies: TurnDependencies,
+  previous: ChatState = { request: {}, venueRevision: 0, history: [] },
+) {
+  const plan = await dependencies.interpretMessage({ ...previous, message });
+  const { invalidConfirmation, ...state } = applyFacts(previous, plan);
+  const { intent } = plan;
+  const reply = invalidConfirmation
+    ? { assistant: 'Which requirement are you confirming for the current play area?' }
+    : intent.type === 'reply' ? { assistant: intent.text } : await resolveSourcedReply(state, intent, dependencies);
+  return {
+    answer: reply.assistant,
+    state: { ...state, history: [...state.history, { user: message, ...reply }] },
+  };
+}
+
+function applyFacts(state: ChatState, { updates, venueConfirmations, intent }: TurnPlan) {
+  const { venueChanged, ...facts } = updates;
+  const moved = venueChanged || (facts.environment !== undefined && facts.environment !== state.request.environment);
+  const request = { ...state.request, ...facts };
+  if (intent.type === 'recommendGames') request.objectives = intent.objectives;
+  const venueRevision = moved ? state.venueRevision + 1 : state.venueRevision;
+  if (moved) delete request.venueConditions;
+
+  // The original catalog question supplies the game and the venue revision.
+  let venueConditions = request.venueConditions;
+  for (const { questionTurn, met } of venueConfirmations) {
+    const question = state.history[questionTurn - 1]?.venueQuestion;
+    if (!question || question.venueRevision !== venueRevision) {
+      return { ...state, request, venueRevision, invalidConfirmation: true };
+    }
+    const { game, condition } = question;
+    venueConditions = { ...venueConditions, [game.id]: { ...venueConditions?.[game.id], [condition]: met } };
+  }
+  return { ...state, request: { ...request, venueConditions }, venueRevision, invalidConfirmation: false };
+}
+
+async function resolveSourcedReply(state: ChatState, intent: SourcedIntent, dependencies: TurnDependencies) {
+  const query = intent.type === 'guidance' ? intent.query : intent.guidanceQuery;
+  const [catalog, guidance] = await Promise.allSettled([
+    readCatalog(state, intent, dependencies),
+    query ? dependencies.findGuidance(query) : undefined,
+  ]);
+
+  const passage = guidance.status === 'fulfilled' ? guidance.value?.[0] : undefined;
+  // A partial reply is useful when the other source has verified advice.
+  if (catalog.status === 'rejected' && !passage) throw catalog.reason;
+  return formatSourcedReply(
+    catalog.status === 'fulfilled' ? catalog.value : { type: 'unavailable' },
+    query ? passage ?? (guidance.status === 'rejected' ? 'unavailable' : 'insufficient') : undefined,
+    state.venueRevision,
+  );
+}
+
+async function readCatalog(
+  state: ChatState,
+  intent: SourcedIntent,
+  { findGameIdeas, findGameRules }: TurnDependencies,
+): Promise<CatalogAnswer | undefined> {
+  if (intent.type === 'guidance') return undefined;
+  if (intent.type === 'recommendGames') {
+    return { type: 'recommendations', result: await findGameIdeas(state.request, intent.rankingQuery ?? undefined) };
+  }
+
+  const { game } = intent;
+  if (!game) return { type: 'rules', game: null };
+  if ('activityId' in game) {
+    const seen = state.history.some(({ games, venueQuestion }) =>
+      games?.some(({ id }) => id === game.activityId) || venueQuestion?.game.id === game.activityId);
+    if (!seen) return { type: 'rules', game: null };
+  }
+  return { type: 'rules', game: await findGameRules(game) };
+}

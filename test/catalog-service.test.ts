@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { withCatalogClient } from '../mcp/catalog-mcp';
-import { candidateOutput, checkOutput, type Activity } from '../tools/catalog-schema';
-import { findGameRules, reviewRankedCandidates } from './catalog-service';
+import { withCatalogClient } from '../src/server/mcp/catalog-mcp';
+import { findGameRules, reviewRankedCandidates } from '../src/server/services/catalog-service';
+import { candidateOutput, checkOutput, type Activity } from '../src/server/tools/catalog-schema';
 
 const requiredObjective = { description: 'Players take turns.', priority: 'required' as const, searchTerms: ['take turns'] };
 const guideObjective = { description: 'Guide evidence: Pair work.', priority: 'preferred' as const, searchTerms: ['partner'] };
@@ -28,7 +28,7 @@ function citeRules(games: ReturnType<typeof game>[], withGuide: boolean) {
 
 const baseline = Array.from({ length: 20 }, (_, index) => game(index + 1, turnRule));
 
-test('guide terms add up to four distinct games outside the explicit-objective shortlist', async (t) => {
+test('guide terms add up to four games without displacing the twenty request candidates', async (t) => {
   const guided = [
     game(21, `${turnRule} ${partnerRule}`),
     game(22, partnerRule),
@@ -36,26 +36,41 @@ test('guide terms add up to four distinct games outside the explicit-objective s
   ];
   const review = t.mock.fn(async (games: ReturnType<typeof game>[]) => citeRules(games, true));
   const ranked = await reviewRankedCandidates([...baseline, ...guided], [requiredObjective], guideObjective, review);
-  const reviewedIDs = review.mock.calls[0].arguments[0].map(({ activity }) => activity.id);
 
-  assert.deepEqual(reviewedIDs, [...baseline.slice(0, 16), ...guided.slice(0, 4)].map(({ activity }) => activity.id));
-  assert.equal(new Set(reviewedIDs).size, 20);
+  assert.deepEqual(review.mock.calls[0].arguments[0], [...baseline, ...guided.slice(0, 4)]);
   assert.equal(review.mock.callCount(), 1);
   assert.equal(ranked[0]?.activity.id, 'game-21');
   assert.equal(ranked[0]?.guideEvidence, partnerRule);
+  assert.ok(ranked.some(({ activity }) => activity.id === 'game-20'));
   assert.ok(ranked.every(({ activity }) => activity.id !== 'game-22'), 'Guide evidence alone must not satisfy the required objective');
 });
 
-test('unused guide slots go to the regular shortlist and a failed guided review restores it in full', async (t) => {
+test('a failed guided review still checks the full request shortlist', async (t) => {
   const eligible = [...baseline, game(21, `${turnRule} ${partnerRule}`), game(22, turnRule)];
   const check = t.mock.fn(async (games: ReturnType<typeof game>[], objectives: { description: string }[]) => {
     if (objectives.some(({ description }) => description === guideObjective.description)) throw new Error('Guided review unavailable');
     return citeRules(games, false);
   });
   const ranked = await reviewRankedCandidates(eligible, [requiredObjective], guideObjective, check);
-  assert.deepEqual(check.mock.calls[0].arguments[0], [...baseline.slice(0, 19), eligible[20]]);
+  assert.deepEqual(check.mock.calls[0].arguments[0], [...baseline, eligible[20]]);
   assert.deepEqual(check.mock.calls[1].arguments[0], baseline);
   assert.deepEqual(ranked.map(({ activity }) => activity.id), baseline.map(({ activity }) => activity.id));
+});
+
+test('a guide-only candidate needs a verified rule quote to enter the results', async (t) => {
+  const supported = game(21, partnerRule);
+  const unsupported = game(22, 'Choose a partner before play.');
+  const review = t.mock.fn(async (_games: Candidate[]) => [
+    { gameNumber: 20, objectiveNumber: 1, evidence: partnerRule },
+    { gameNumber: 21, objectiveNumber: 1, evidence: partnerRule },
+    { gameNumber: 22, objectiveNumber: 1, evidence: partnerRule },
+  ]);
+
+  const ranked = await reviewRankedCandidates([...baseline, supported, unsupported], [], guideObjective, review);
+
+  assert.deepEqual(review.mock.calls[0].arguments[0], [...baseline, supported, unsupported]);
+  assert.deepEqual(ranked.map(({ activity }) => activity.id), [supported, ...baseline].map(({ activity }) => activity.id));
+  assert.equal(ranked.at(-1)?.guideEvidence, undefined);
 });
 
 test('a paraphrased objective can be supported by a real rule and every required objective needs evidence', async () => {
