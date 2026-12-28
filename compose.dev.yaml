@@ -1,0 +1,12 @@
+services:
+  app:
+    image: funlab-chat-app-dev
+    build:
+      target: worker
+    command: ["npm", "run", "dev", "--", "--hostname", "0.0.0.0"]
+    develop:
+      watch:
+        - action: sync
+          path: ./src
+          target: /app/src
+          initial_sync: true

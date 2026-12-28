@@ -1,0 +1,10 @@
+.git
+.next
+.vscode
+.DS_Store
+node_modules
+next-env.d.ts
+*.tsbuildinfo
+.env*
+*.sqlite*
+data/knowledge/.rag-index*.json*
