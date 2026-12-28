@@ -32,7 +32,7 @@ export async function runConversationTurn({
       if (startConversation) {
         const startWorkflowOperation = new WithStartWorkflowOperation<typeof conversationWorkflow>(conversationWorkflowType, {
           workflowId: conversationId,
-          taskQueue: conversationTaskQueue,
+          taskQueue: process.env.TEMPORAL_TASK_QUEUE ?? conversationTaskQueue,
           workflowIdConflictPolicy: 'USE_EXISTING',
           workflowIdReusePolicy: 'REJECT_DUPLICATE',
         });

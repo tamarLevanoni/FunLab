@@ -2,15 +2,14 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { cache } from 'react';
-import { materialLabels } from '@/server/agent/format-answer';
-import { findGameRules } from '@/server/services/catalog-service';
+import { materialLabels } from '@/server/tools/catalog-materials';
+import { findGameRules } from '@/server/tools/catalog-tools';
 import CopyGameLink from '@/ui/CopyGameLink';
 import GameFacts from '@/ui/GameFacts';
 
 type GamePageProps = { params: Promise<{ id: string }> };
 
 const readGame = cache(async (id: string) => {
-  if (!id || id.trim() !== id) notFound();
   const game = await findGameRules({ activityId: id });
   if (!game) notFound();
   return game;

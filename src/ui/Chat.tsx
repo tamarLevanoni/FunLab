@@ -2,24 +2,11 @@
 
 import { useRef, useState, type FormEvent } from 'react';
 import { chatResponseSchema, type ChatReply, type ChatRequest } from '@/shared/chat-api-contract';
+import { guidanceCardKey } from '@/shared/chat-cards';
 import GameRecommendation from './GameRecommendation';
-
-const labels = {
-  title: 'What can your group play?',
-  label: 'Tell us about your group',
-  followUpLabel: 'Message',
-  placeholder: 'For example, 12 eight-year-olds in a classroom for 10 minutes',
-  send: 'Send',
-  sending: 'Sending…',
-  error: 'Your message could not be sent. Please try again.',
-  expired: 'The previous conversation ended. Tell us about the group to start a new one.',
-  conversation: 'Conversation',
-  you: 'Your request',
-};
 
 type Turn = ChatReply & { id: string; message: string };
 
-// Keep the transcript and the server-issued identifier for this instance of the chat.
 export default function Chat() {
   const [message, setMessage] = useState('');
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -30,7 +17,6 @@ export default function Chat() {
   const sending = useRef(false);
   const isFirstRequest = turns.length === 0;
 
-  // Send the new message with its conversation ID and handle a lost server session.
   async function sendMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const text = message.trim();
@@ -55,7 +41,6 @@ export default function Chat() {
       const payload = await response.json();
       if (!response.ok) {
         if (response.status === 404 && payload?.error === 'conversation_expired') {
-          // Reset the transcript and ID so the next message can start a fresh conversation.
           pending.current = null;
           setConversationId(undefined);
           setTurns([]);
@@ -66,7 +51,6 @@ export default function Chat() {
         throw new Error(`Chat request failed with status ${response.status}`);
       }
 
-      // Keep the ID for follow-ups and add the turn to the transcript once the server answers.
       const { conversationId: nextConversationId, ...reply } = chatResponseSchema.parse(payload);
       setConversationId(nextConversationId);
       setTurns((previous) => [...previous, { id: body.turnId, message: text, ...reply }]);
@@ -87,22 +71,22 @@ export default function Chat() {
       </header>
 
       <section className="chat" aria-labelledby="chat-title">
-        <h1 id="chat-title">{labels.title}</h1>
+        <h1 id="chat-title">What can your group play?</h1>
 
-        <div className="turns" role="log" aria-label={labels.conversation}>
+        <div className="turns" role="log" aria-label="Conversation">
           {turns.map(({ id, message: question, answer, games, guidance }) => (
             <div className="turn" key={id}>
               <div className="message question">
-                <span>{labels.you}</span>
+                <span>Your request</span>
                 <p dir="auto">{question}</p>
               </div>
               <div className="message answer">
                 <span>FunLab</span>
-                {guidance.map(({ action, sourceTitle, sourceUrl }) => (
-                  <div className="guidance-card" key={`${sourceUrl}\n${action}`}>
-                    <p dir="auto">{action}</p>
-                    <a className="guidance-source" href={sourceUrl} target="_blank" rel="noopener noreferrer">
-                      Source: {sourceTitle}
+                {guidance.map((tip) => (
+                  <div className="guidance-card" key={guidanceCardKey(tip)}>
+                    <p dir="auto">{tip.excerpt}</p>
+                    <a className="guidance-source" href={tip.sourceUrl} target="_blank" rel="noopener noreferrer">
+                      Source: {tip.sourceTitle}
                     </a>
                   </div>
                 ))}
@@ -125,24 +109,26 @@ export default function Chat() {
         </div>
 
         <form onSubmit={sendMessage}>
-          {isFirstRequest && <label htmlFor="message">{labels.label}</label>}
+          {isFirstRequest && <label htmlFor="message">Tell us about your group</label>}
           <div className="composer">
             <input
               id="message"
               name="message"
               type="text"
               dir="auto"
-              aria-label={isFirstRequest ? undefined : labels.followUpLabel}
-              placeholder={isFirstRequest ? labels.placeholder : undefined}
+              aria-label={isFirstRequest ? undefined : 'Message'}
+              placeholder={isFirstRequest ? 'For example, 12 eight-year-olds in a classroom for 10 minutes' : undefined}
               value={message}
               onChange={(event) => setMessage(event.target.value)}
               readOnly={isSending}
             />
             <button className="send" type="submit" disabled={isSending || !message.trim()}>
-              {isSending ? labels.sending : labels.send}
+              {isSending ? 'Sending…' : 'Send'}
             </button>
           </div>
-          {error && <p className="error" role="alert">{error === 'expired' ? labels.expired : labels.error}</p>}
+          {error && <p className="error" role="alert">{error === 'expired'
+            ? 'The previous conversation ended. Tell us about the group to start a new one.'
+            : 'Your message could not be sent. Please try again.'}</p>}
         </form>
       </section>
     </main>

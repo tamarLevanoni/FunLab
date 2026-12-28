@@ -23,7 +23,7 @@ export default function GameRecommendation({ game }: { game: GameCard }) {
       )}
       <details className="game-instructions" open={showInstructions}>
         <summary aria-label={`${disclosureLabel} (${name})`}>
-          <span>{disclosureLabel}</span>
+          {disclosureLabel}
         </summary>
         <p>{instructions}</p>
         <a

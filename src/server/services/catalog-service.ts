@@ -1,29 +1,19 @@
 import { z } from 'zod';
+import { maxGamesPerReply } from '../../shared/chat-cards';
 import type { ActivityRequest } from '../agent/conversation-state';
-import { findGuidance, type GuidanceResult } from '../rag/guidance-index';
-import { candidateInput, detailsInput, type Activity, type gameObjective } from '../tools/catalog-schema';
-import { findActivityCandidates, getActivityDetails, readCatalog, type Candidate } from '../tools/catalog-tools';
+import type { findGuidance, GuidanceResult } from '../rag/guidance-index';
+import type { gameObjective } from '../tools/catalog-schema';
+import { requiredMaterials } from '../tools/catalog-materials';
+import { findActivityCandidates, noMatch, noMoreGames, readCatalog, type Candidate } from '../tools/catalog-tools';
 import { generateStructuredOutput } from './gemini-service';
 
-export type CatalogGame = {
-  activity: Activity;
-  fitNotes?: string[];
-};
-
 export type CatalogResult = {
-  games: CatalogGame[];
-  namedGameIssue?: NamedGameIssue;
-  noMatchReason?: { type: 'groupFit'; name: string; reason: string } | { type: 'objectiveFit' | 'noMoreGames' };
+  games: Candidate[];
+  message?: string;
   guidance?: GuidanceResult;
 };
 
-type NamedGameIssue =
-  | { type: 'groupFit'; name: string; reason: string }
-  | { type: 'objectiveFit'; name: string }
-  | { type: 'not_found' | 'ambiguous'; name: string };
 type Objective = z.infer<typeof gameObjective>;
-const requestCandidateLimit = 20;
-const guideCandidateLimit = 4;
 const objectiveReviewSchema = z.strictObject({
   assessments: z.array(z.strictObject({
     gameNumber: z.number().int().positive(),
@@ -45,162 +35,113 @@ const relatedSearchPhrases = [
   ['get to know each other', 'icebreaker', 'name game', 'learn names', 'introduce themselves'],
 ].map((group) => group.map(searchText));
 
-function retrievalScore({ activity }: Candidate, objectives: Objective[], includeRelated = false) {
-  if (!objectives.some(({ searchTerms }) => searchTerms.length)) return 0;
+function scoreCandidates(candidates: Candidate[], objectives: Objective[], includeRelated = false) {
+  const objectivesWithTerms = objectives.map(({ searchTerms, priority }) => ({
+    terms: [...new Set(searchTerms.map(searchText).filter((term) => term.trim()))],
+    weight: priority === 'required' ? 2 : 1,
+  })).filter(({ terms }) => terms.length);
 
-  const rules = searchText(`${activity.name} ${activity.instructions}`);
-  const tags = new Set(activity.tags.map(searchText));
-  const matches = (term: string) => tags.has(term) || rules.includes(term);
-  return objectives.reduce((score, objective) => {
-    const terms = new Set(objective.searchTerms.map(searchText).filter((term) => term.trim()));
-    const termScore = [...terms].reduce((total, term) => {
-      if (matches(term)) return total + 2;
-      const related = includeRelated ? relatedSearchPhrases.find((group) => group.includes(term)) : undefined;
-      return total + Number(related?.some(matches) ?? false);
-    }, 0);
-    return score + termScore * (objective.priority === 'required' ? 2 : 1);
-  }, 0);
+  return candidates.map((candidate) => {
+    let score = 0;
+    if (objectivesWithTerms.length) {
+      const { name, instructions, tags } = candidate.activity;
+      const rules = searchText(`${name} ${instructions}`);
+      const labels = new Set(tags.map(searchText));
+      const matches = (term: string) => labels.has(term) || rules.includes(term);
+      for (const { terms, weight } of objectivesWithTerms) {
+        for (const term of terms) {
+          if (matches(term)) score += 2 * weight;
+          else if (includeRelated && relatedSearchPhrases.some((group) => group.includes(term) && group.some(matches))) {
+            score += weight;
+          }
+        }
+      }
+    }
+    return { candidate, score };
+  });
 }
 
-async function requestObjectiveReview(candidates: Candidate[], objectives: Objective[]) {
-  const { assessments } = await generateStructuredOutput({
-    objectives: objectives.map(({ description }, index) => ({ objectiveNumber: index + 1, description })),
-    games: candidates.map(({ activity }, index) => ({
-      gameNumber: index + 1, name: activity.name, rules: activity.instructions, space: activity.constraints,
-    })),
-  }, objectiveReviewInstruction, objectiveReviewSchema, 0);
-  return assessments;
-}
+async function reviewRankedCandidates(
+  candidates: Candidate[], objectives: Objective[], guideObjective?: Objective,
+): Promise<(Candidate & { matchesGuide?: boolean })[]> {
+  if (!objectives.length && !guideObjective) return candidates.slice(0, maxGamesPerReply);
 
-// Rank candidates already filtered by the group's constraints and ordered by the user's criteria.
-export async function reviewRankedCandidates(
-  candidates: Candidate[],
-  objectives: Objective[],
-  guideObjective?: Objective,
-  requestReview = requestObjectiveReview,
-) {
-  const requestCandidates = objectives.length || guideObjective
-    ? candidates.slice(0, requestCandidateLimit)
-    : candidates;
+  const requestCandidateLimit = 20;
   const guideCandidates = guideObjective
-    ? candidates.slice(requestCandidateLimit)
-      .map((candidate) => ({ candidate, score: retrievalScore(candidate, [guideObjective]) }))
+    ? scoreCandidates(candidates.slice(requestCandidateLimit), [guideObjective])
       .filter(({ score }) => score > 0)
       .sort((left, right) => right.score - left.score)
-      .slice(0, guideCandidateLimit)
+      .slice(0, 4)
       .map(({ candidate }) => candidate)
     : [];
-  const candidatesToReview = [...requestCandidates, ...guideCandidates];
-  const objectivesToReview = guideObjective ? [...objectives, guideObjective] : objectives;
-
-  const assessments = candidatesToReview.length && objectivesToReview.length
-    ? await requestReview(candidatesToReview, objectivesToReview).catch(() => [])
-    : [];
-  const reviewed = new Map(assessments.filter(({ gameNumber, objectiveNumber }) =>
-    gameNumber <= candidatesToReview.length && objectiveNumber <= objectivesToReview.length
-  ).map(({ gameNumber, objectiveNumber, status }) =>
+  const shortlist = [...candidates.slice(0, requestCandidateLimit), ...guideCandidates];
+  const reviewObjectives = guideObjective ? [...objectives, guideObjective] : objectives;
+  const { assessments } = await generateStructuredOutput({
+    objectives: reviewObjectives.map(({ description }, index) => ({ objectiveNumber: index + 1, description })),
+    games: shortlist.map(({ activity }, index) => ({
+      gameNumber: index + 1, name: activity.name, rules: activity.instructions, space: activity.constraints,
+    })),
+  }, objectiveReviewInstruction, objectiveReviewSchema).catch(() => ({ assessments: [] }));
+  const reviewed = new Map(assessments.filter(({ gameNumber }) => gameNumber <= shortlist.length)
+    .map(({ gameNumber, objectiveNumber, status }) =>
     [`${gameNumber}/${objectiveNumber}`, status] as const));
 
-  // Keep unreviewed candidates available, with their unanswered objectives visible.
-  const ordered = [...candidatesToReview, ...candidates.slice(requestCandidates.length)
-    .filter((candidate) => !guideCandidates.includes(candidate))];
-  return ordered.flatMap((candidate, index) => {
+  // Unreviewed candidates stay available, with fit notes for unchecked objectives.
+  return [...new Set([...shortlist, ...candidates])].flatMap((candidate, index) => {
+    const statusOf = (objectiveIndex: number) => reviewed.get(`${index + 1}/${objectiveIndex + 1}`);
     const fitNotes = [...candidate.fitNotes];
     let uncheckedRequirements = 0;
     for (const [objectiveIndex, { description, priority }] of objectives.entries()) {
-      const status = reviewed.get(`${index + 1}/${objectiveIndex + 1}`);
+      const status = statusOf(objectiveIndex);
       if (status === 'conflicting' && priority === 'required') return [];
       if (status !== 'supported') {
         uncheckedRequirements += Number(priority === 'required');
         fitNotes.push(`${status === 'conflicting' ? 'May not support' : 'Check whether it supports'}: ${description}`);
       }
     }
-    const matchesGuide = reviewed.get(`${index + 1}/${objectives.length + 1}`) === 'supported';
+    const matchesGuide = guideObjective && statusOf(objectives.length) === 'supported';
     return [{ ...candidate, fitNotes, matchesGuide, uncheckedRequirements }];
   }).sort((left, right) => left.uncheckedRequirements - right.uncheckedRequirements
     || left.fitNotes.length - right.fitNotes.length
-    || Number(right.matchesGuide) - Number(left.matchesGuide));
+    || Number(Boolean(right.matchesGuide)) - Number(Boolean(left.matchesGuide))).slice(0, maxGamesPerReply);
 }
 
-// Filter group constraints across the catalog, then assess how likely matches are played.
 export async function findGameIdeas(
   { name, objectives = [], preferredFields, ...constraints }: ActivityRequest & { name?: string },
-  guideQuery?: string,
-  { excludeActivityIds = [] }: { excludeActivityIds?: string[] } = {},
+  { excludeActivityIds = [], guideMatches }: {
+    excludeActivityIds?: string[];
+    guideMatches?: Awaited<ReturnType<typeof findGuidance>> | 'unavailable';
+  } = {},
 ): Promise<CatalogResult> {
-  const [catalog, retrieval] = await Promise.allSettled([
-    readCatalog().then((activities) => findActivityCandidates(activities, candidateInput.parse({
-      name,
-      excludeActivityIds,
-      preferredFields,
-      constraints,
-    }))),
-    guideQuery ? findGuidance(guideQuery, { forRanking: true }) : [],
-  ]);
-  if (catalog.status === 'rejected') throw catalog.reason;
+  const matchesFromGuide = guideMatches === 'unavailable' ? undefined : guideMatches;
+  const guide = matchesFromGuide?.find(({ criterion }) => criterion);
+  const guidance = Array.isArray(guideMatches) ? guideMatches[0] ?? 'insufficient' : guideMatches;
+  const { candidates, message } = findActivityCandidates(await readCatalog(), {
+    name, constraints, excludeActivityIds, preferredFields,
+  });
+  if (!candidates.length) return { games: [], message, guidance };
 
-  const { candidates, namedGame, rejectionExample } = catalog.value;
-  const passages = retrieval.status === 'fulfilled' ? retrieval.value : [];
-  const rankingPassage = passages.find(({ criterion }) => criterion !== undefined);
-  const criterion = rankingPassage?.criterion;
-  const guideObjective: Objective | undefined = rankingPassage && criterion && {
-    description: criterion.description,
-    searchTerms: criterion.searchTerms,
-    priority: 'preferred',
-  };
-  const guidance = guideQuery
-    ? retrieval.status === 'rejected' ? 'unavailable' : passages[0] ?? 'insufficient'
-    : undefined;
-
-  const scored = candidates.map((candidate) => ({ candidate, score: retrievalScore(candidate, objectives, !name) }));
-  scored.sort((left, right) =>
+  const scored = scoreCandidates(candidates, objectives, !name).sort((left, right) =>
     right.score - left.score
     || left.candidate.fitNotes.length - right.candidate.fitNotes.length
     || Number(left.candidate.activity.materials === null) - Number(right.candidate.activity.materials === null)
     || left.candidate.activity.name.localeCompare(right.candidate.activity.name, 'en'));
+  const guideObjective = guide?.criterion && { ...guide.criterion, priority: 'preferred' as const };
   const matches = await reviewRankedCandidates(scored.map(({ candidate }) => candidate), objectives, guideObjective);
-  if (matches.length) {
-    const games = matches.slice(0, 3);
-    return {
-      games: games.map(({ activity, fitNotes }) => {
-        const checks = [...fitNotes];
-        if (!constraints.participantCount && activity.participantCount) {
-          checks.push('Check that your group size fits the player range.');
-        }
-        if (!constraints.availableMaterials && activity.materials?.some((item) => typeof item === 'string' || !('optional' in item))) {
-          checks.push('Check that you have the required equipment.');
-        }
-        return { activity: structuredClone(activity), fitNotes: checks };
-      }),
-      guidance: rankingPassage && games.some(({ matchesGuide }) => matchesGuide) ? rankingPassage : guidance,
-    };
+  if (!matches.length) {
+    const subject = name ? `${candidates[0].activity.name}.` : noMatch;
+    const reason = !name && excludeActivityIds.length ? noMoreGames
+      : `${subject} The documented rules conflict with a required way to play.`;
+    return { games: [], message: reason, guidance };
   }
-
-  const namedGameIssue = explainNamedGame(namedGame, objectives);
-  if (namedGameIssue) return { games: [], guidance, namedGameIssue };
-  if (!name && excludeActivityIds.length) return { games: [], guidance, noMatchReason: { type: 'noMoreGames' } };
-
-  if (candidates.length && objectives.some(({ priority }) => priority === 'required')) {
-    return { games: [], guidance, noMatchReason: { type: 'objectiveFit' } };
-  }
-  return { games: [], guidance, noMatchReason: rejectionExample && {
-    type: 'groupFit', name: rejectionExample.name, reason: rejectionExample.blocker.reason,
-  } };
-}
-
-function explainNamedGame(
-  game: ReturnType<typeof findActivityCandidates>['namedGame'],
-  objectives: Objective[],
-): NamedGameIssue | undefined {
-  if (!game) return undefined;
-  const { name } = game;
-  if (game.status !== 'found') return { type: game.status, name };
-  if (game.blocker) return { type: 'groupFit', name, reason: game.blocker.reason };
-
-  if (objectives.some(({ priority }) => priority === 'required')) return { type: 'objectiveFit', name };
-}
-
-// Resolve the selected game by a known ID, an exact title or a unique partial title.
-export async function findGameRules(game: { activityId: string } | { name: string }): Promise<Activity | null> {
-  return structuredClone(getActivityDetails(await readCatalog(), detailsInput.parse(game)));
+  return { games: matches.map(({ activity, fitNotes }) => {
+    const checks = [...fitNotes];
+    if (!constraints.participantCount && activity.participantCount) {
+      checks.push('Check that your group size fits the player range.');
+    }
+    if (!constraints.availableMaterials && requiredMaterials(activity.materials ?? []).length) {
+      checks.push('Check that you have the required equipment.');
+    }
+    return { activity, fitNotes: checks };
+  }), guidance: guide && matches.some(({ matchesGuide }) => matchesGuide) ? guide : guidance };
 }

@@ -1,18 +1,18 @@
 # FunLab
 
-FunLab helps you find screen-free games for a group. To run the chat, choose [Docker Desktop](#run-with-docker-desktop) or [three local terminals](#run-in-three-local-terminals).
+FunLab helps you find documented, screen-free games for a group. Put your Gemini key in `.env.local` as `GOOGLE_GENERATIVE_AI_API_KEY`, then choose one way to run the chat.
 
 ## Run with Docker Desktop
 
-Open Docker Desktop. In the FunLab folder, create or open `.env.local` and set `GOOGLE_GENERATIVE_AI_API_KEY` to your Gemini key. Then run this from the same folder. The first build can take a few minutes.
+Open Docker Desktop and run this from the FunLab folder.
 
 ```sh
 docker compose up --build -d --wait
 ```
 
-Open [FunLab](http://localhost:3000) for the chat and [Temporal Workflows](http://localhost:8234/namespaces/default/workflows) to see its conversations. The Compose project is named `funlab-chat`. It runs its own Temporal server with a separate history volume and publishes its Web UI on port `8234` so you can keep another Temporal setup on the default port `8233`.
+Open [FunLab](http://localhost:3000) for chat and [Temporal Workflows](http://localhost:8234/namespaces/default/workflows) for conversation history.
 
-To enable professional guidance, build the index once from the FunLab folder. The generated index is shared with the Worker and stays on disk. Rebuild it after changing a guide. Game-only chat works before this setup.
+To enable professional guidance, build the index. Rebuild it after changing a guide.
 
 ```sh
 docker compose run --rm --no-deps worker npm run rag:index
@@ -20,7 +20,7 @@ docker compose run --rm --no-deps worker npm run rag:index
 
 ### Develop the chat in Docker
 
-Build the chat’s development image and leave Compose Watch running. It syncs changes in `src/` to the app container.
+Compose Watch syncs changes in `src/` to the app container.
 
 ```sh
 docker compose -f compose.yaml -f compose.dev.yaml build app
@@ -33,21 +33,15 @@ After changing Worker code, rebuild and restart its container from a second term
 docker compose up --build --no-deps -d worker
 ```
 
-### Stop or check Docker
-
-```sh
-docker compose down
-```
-
-This stops the three FunLab containers and keeps their conversation history. To diagnose `chat_unavailable`, run `docker compose ps` and `docker compose logs temporal worker app` from the FunLab folder. The Worker should report `RUNNING`.
+Run `docker compose down` to stop the stack and keep its history. For `chat_unavailable`, check `docker compose ps` and `docker compose logs temporal worker app`.
 
 ## Run in three local terminals
 
-Run Temporal, the Worker, and Next.js directly on your machine. If Docker Compose is using port `3000`, stop the stack first.
+Stop the Docker stack first if it is using port `3000`.
 
 ### First-time setup
 
-From the FunLab folder, install the Node.js version in `.nvmrc` and the project dependencies.
+From the FunLab folder, install Node.js and the project dependencies.
 
 ```sh
 nvm install
@@ -55,11 +49,7 @@ nvm use
 npm ci
 ```
 
-On macOS with Homebrew, run `brew install temporal` if the `temporal` command is missing. The project was verified with [Temporal CLI 1.11.0](https://github.com/temporalio/cli/releases/tag/v1.11.0), where you can also download it directly.
-
-Create or open `.env.local` in the FunLab folder and set `GOOGLE_GENERATIVE_AI_API_KEY` to your Gemini key. Keep that file local.
-
-Open three terminals in the FunLab folder. Run the commands in order and leave each terminal open.
+Install the [Temporal CLI](https://github.com/temporalio/cli/releases/tag/v1.11.0) if needed. On macOS, run `brew install temporal`. Run each step below in its own terminal from the FunLab folder.
 
 ### Terminal 1 · Temporal server
 
@@ -76,7 +66,7 @@ nvm use
 npm run temporal:worker
 ```
 
-Keep this terminal open. Saving TypeScript files in `src/server/` or `src/shared/` restarts the Worker automatically. Wait for `RUNNING` before sending a chat message.
+Wait for `RUNNING`. Changes in `src/server/` or `src/shared/` restart the Worker.
 
 ### Terminal 3 · Next.js chat
 
@@ -85,40 +75,27 @@ nvm use
 npm run dev
 ```
 
-Open [FunLab](http://localhost:3000) and try an English message such as “I need a game for 12 eight-year-olds in a classroom for ten minutes. We have no equipment.”
+Open [FunLab](http://localhost:3000). To enable professional guidance locally, run `npm run rag:index` with the project's Node.js version.
 
 ## Watch a conversation in Temporal
 
-After sending a message, open the Workflows list in the `default` namespace for [Docker](http://localhost:8234/namespaces/default/workflows) or [manual mode](http://localhost:8233/namespaces/default/workflows). Open the new `conversationWorkflow` and look at its event history for the `buildTurnReply` Update and the Activities it ran. The Workflow ID is the chat's `conversationId`.
+In the Temporal UI, open `conversationWorkflow` in the `default` namespace. Its ID matches the chat's `conversationId`. Open a `buildTurnReply` Update to see the Activities it ran. `Running` is normal between messages.
 
-`Running` is normal between messages. Each tab starts its own conversation, and refreshing the page starts a fresh one. An open tab can continue its conversation after a Next.js restart on the same version. In manual mode, `.temporal.sqlite` retains history across Temporal server restarts.
-
-After an incompatible Workflow or Activity change, refresh FunLab to start a new conversation. This applies to both launch methods. [Project compatibility policy](AGENTS.md)
+Refresh FunLab after an incompatible Workflow or Activity change to start a new conversation. [Project compatibility policy](AGENTS.md)
 
 ## Stop or troubleshoot the local terminals
 
-- **Stop.** Press `Ctrl+C` in each terminal, leaving the Temporal server until last. The local database stays on disk.
-- **`chat_unavailable` (HTTP 503).** Check that the Temporal server is listening on `7233` and the Worker shows `RUNNING`. If both are up, check the Worker terminal and confirm that `.env.local` contains your Gemini key.
-- **Professional guidance is unavailable.** Run `nvm use` and then `npm run rag:index` from the FunLab folder to build the full guidance index. Game-only requests can run before you build it.
-
-## Find the code
-
-`src/ui/Chat.tsx` posts the latest message with a `turnId` that it reuses on retries and the conversation ID when available. `src/app/api/chat/route.ts` validates the request and passes it to `handleTurn()` in `src/server/agent/funlab-agent.ts`. The Temporal client uses the first submission's ID to start or find the Workflow and sends each attempt as a `buildTurnReply` Update. Next.js waits for the result.
-
-The Worker runs the Workflow in `src/server/temporal/workflows.ts` and the Activities in `src/server/temporal/activities.ts`. The Workflow calls `resolveTurn()` for each message and saves the updated state after the reply is ready. It applies Gemini’s group updates, then runs the requested lookups in parallel and formats one reply. When Gemini requests no lookups, the Workflow returns its conversational text.
-
-`src/server/agent/interpret-message.ts` gives Gemini tools to update group facts, recommend games, read rules, and search the guides. The catalog excludes documented conflicts with hard requirements. Gemini checks up to 20 likely games and up to four more from guide criteria. The chat shows up to three suggestions with notes for uncertain details. Open searches skip games already recommended in the conversation.
-
-The placeholder at `POST /api/custom-requests` returns `501` until submission is implemented.
+- **Stop.** Press `Ctrl+C` in each terminal, leaving Temporal until last. `.temporal.sqlite` keeps the history.
+- **`chat_unavailable` (HTTP 503).** Check that Temporal is listening on `7233`, the Worker shows `RUNNING`, and `.env.local` contains your Gemini key.
+- **Guidance unavailable.** Run `npm run rag:index`. Game searches work before you build the index.
 
 ## Run checks
 
 Run `npm run typecheck` and `npm run build` to check the app.
 
-- `npm run test:conversation:local` checks conversation follow-ups with a simulated model. It needs neither Temporal nor a Gemini key.
-- `npm run test:catalog` checks direct catalog lookups, constraint checks, and ranking.
-- `npm run test:workflow` starts test Workers and uses a dedicated local Temporal server. Use `localhost:7233` or set `TEMPORAL_ADDRESS`.
-- `npm run test:conversation` checks live replies. Start FunLab with your Gemini key in `.env.local` and build the full guidance index with `npm run rag:index`. The HTTP test uses `localhost:3000` unless you set `FUNLAB_TEST_URL`.
+- `npm run test:conversation:local` checks recommendations, rules, follow-ups, and replies when guidance is missing.
+- `npm run test:catalog` checks group requirements and verifies guidance excerpts against the index.
+- `npm run test:workflow` checks that retrying a chat submission applies its update once. It uses a unique task queue on the Temporal server at `localhost:7233` or `TEMPORAL_ADDRESS`.
 
 See the [project specification](docs/PROJECT_SPEC.md) for the expected chat behavior.
 
@@ -131,4 +108,4 @@ npm run rag:index -- playworks-skill-guide
 npm run rag:search -- "What signal should I teach children to start and stop a game?" playworks-skill-guide
 ```
 
-The search checks the six closest passages for evidence that answers the question. It prints up to three supporting passages with a verified excerpt, a suggested facilitator action, and source details. The chat shows the action with a link to the guide. Run `npm run test:ranking` with the full index and Gemini key to check that guide evidence can change the ranking while required group limits still apply.
+The search checks the six closest passages and prints up to three verified excerpts with their sources.

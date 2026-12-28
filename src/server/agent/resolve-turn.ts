@@ -1,8 +1,9 @@
 import type { ChatState } from './conversation-state';
-import { formatSourcedReply, type SourcedAnswer } from './format-answer';
+import { formatReply, type SourcedAnswer } from './format-answer';
 import type { interpretMessage, TurnPlan } from './interpret-message';
 import type { findGuidance } from '../rag/guidance-index';
-import type { findGameIdeas, findGameRules } from '../services/catalog-service';
+import type { findGameIdeas } from '../services/catalog-service';
+import type { findGameRules } from '../tools/catalog-tools';
 
 type TurnDependencies = {
   interpretMessage: typeof interpretMessage;
@@ -16,66 +17,63 @@ export async function resolveTurn(
   dependencies: TurnDependencies,
   previous: ChatState = { request: {}, history: [] },
 ) {
-  const { toolCalls, request, text } = await dependencies.interpretMessage({ ...previous, message });
-  const recommendation = toolCalls.findLast((call) => call.toolName === 'recommendGames');
-  const state = {
-    ...previous,
-    request: recommendation ? { ...request, objectives: recommendation.input.objectives } : request,
-  };
-  const results = toolCalls.length ? await resolveTools(state, toolCalls, dependencies) : [];
-  const reply = results.length ? formatSourcedReply(results) : { answer: text, games: [], guidance: [] };
+  const plan = await dependencies.interpretMessage({ ...previous, message });
+  const { history } = previous;
+  const results = await resolveLookups(plan, history, dependencies);
+  const reply = results.length ? formatReply(results) : { answer: plan.text, games: [], guidance: [] };
   const { answer, games, guidance } = reply;
   // Keep the catalog text and card order available for follow-up references.
-  const assistant = [...guidance.map(({ action, sourceTitle }) => `${action}\nSource: ${sourceTitle}`), answer, ...games.map(({ name, instructions, constraints, fitNotes }) => [
+  const assistant = [...guidance.map(({ excerpt, sourceTitle }) => `${excerpt}\nSource: ${sourceTitle}`), answer, ...games.map(({ name, instructions, constraints, fitNotes }) => [
     `${name}\n${instructions}`,
     constraints?.length ? `Space requirements: ${constraints.join(', ')}` : undefined,
     fitNotes.length ? `Check before playing: ${fitNotes.join(' ')}` : undefined,
   ].filter(Boolean).join('\n'))].filter(Boolean).join('\n\n');
+  const recommended = results.find((result) => result.type === 'recommendations')?.result.games;
 
   return {
     reply,
-    state: { ...state, history: [...state.history, {
+    state: { request: plan.request, history: [...history, {
       user: message,
       assistant,
       games: games.length ? games.map(({ id, name }) => ({ id, name })) : undefined,
-      recommendedGameIds: results.flatMap((result) =>
-        result.type === 'recommendations' ? result.result.games.map(({ activity }) => activity.id) : []),
+      recommendedGameIds: games.filter(({ id }) => recommended?.some(({ activity }) => activity.id === id)).map(({ id }) => id),
     }] },
   };
 }
 
-async function resolveTools(state: ChatState, calls: TurnPlan['toolCalls'], dependencies: TurnDependencies) {
-  const results = await Promise.allSettled(calls.map(async (call): Promise<SourcedAnswer> => {
-    switch (call.toolName) {
-      case 'findGuidance': {
-        const [tip] = await dependencies.findGuidance(call.input.query);
-        return { type: 'guidance', result: tip ?? 'insufficient' };
+async function resolveLookups(plan: TurnPlan, history: ChatState['history'], dependencies: TurnDependencies) {
+  const rankingQuery = plan.toolCalls.find((call) => call.toolName === 'recommendGames')?.input.rankingQuery;
+  const rankingGuidance = rankingQuery
+    ? dependencies.findGuidance(rankingQuery, { forRanking: true }).catch(() => 'unavailable' as const)
+    : undefined;
+  let catalogFailure: { reason: unknown } | undefined;
+  const results = await Promise.all(plan.toolCalls.map(async (call): Promise<SourcedAnswer> => {
+    try {
+      if (call.toolName === 'findGuidance') {
+        const { query } = call.input;
+        const matches = await (query === rankingQuery && rankingGuidance ? rankingGuidance : dependencies.findGuidance(query));
+        return { type: 'guidance', result: matches === 'unavailable' ? matches : matches[0] ?? 'insufficient' };
       }
-      case 'getGameRules': {
+      if (call.toolName === 'getGameRules') {
         const { game } = call.input;
-        const known = game && ('name' in game || state.history.some(({ games }) => games?.some(({ id }) => id === game.activityId)));
-        return { type: 'rules', game: known ? await dependencies.findGameRules(game) : null };
+        const visible = game && ('name' in game || history.some(({ games }) => games?.some(({ id }) => id === game.activityId)));
+        return { type: 'rules', game: visible ? await dependencies.findGameRules(game) : null };
       }
-      case 'recommendGames': {
-        const { name, objectives, rankingQuery } = call.input;
-        const excludeActivityIds = state.history.flatMap(({ recommendedGameIds }) => recommendedGameIds ?? []);
-        const result = await dependencies.findGameIdeas({ ...state.request, name, objectives }, rankingQuery, { excludeActivityIds });
-        return { type: 'recommendations', result };
-      }
+      const excludeActivityIds = history.flatMap(({ recommendedGameIds }) => recommendedGameIds ?? []);
+      const result = await dependencies.findGameIdeas({ ...plan.request, name: call.input.name }, {
+        excludeActivityIds,
+        guideMatches: await rankingGuidance,
+      });
+      return { type: 'recommendations', result };
+    } catch (reason) {
+      if (call.toolName === 'findGuidance') return { type: 'guidance', result: 'unavailable' };
+      catalogFailure ??= { reason };
+      return { type: 'unavailable' };
     }
   }));
-
-  const answers = results.map((result, index): SourcedAnswer =>
-    result.status === 'fulfilled' ? result.value
-      : calls[index].toolName === 'findGuidance' ? { type: 'guidance', result: 'unavailable' }
-        : { type: 'unavailable' });
-  const catalogFailure = results.find((result, index) =>
-    result.status === 'rejected' && calls[index].toolName !== 'findGuidance');
-  // An available catalog answer or a verified tip can still be shown after a lookup fails.
-  if (catalogFailure?.status === 'rejected' && !answers.some((answer) =>
-    answer.type === 'rules' || answer.type === 'recommendations'
-    || (answer.type === 'guidance' && typeof answer.result !== 'string'))) {
+  if (catalogFailure && !results.some((result) => result.type === 'recommendations' || result.type === 'rules'
+    || (result.type === 'guidance' && typeof result.result !== 'string'))) {
     throw catalogFailure.reason;
   }
-  return answers;
+  return results;
 }

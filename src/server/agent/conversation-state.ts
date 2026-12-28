@@ -9,7 +9,7 @@ export type ActivityRequest = GroupConstraints & {
 
 export type GameReference = { id: string; name: string };
 
-export type ConversationTurn = {
+type ConversationTurn = {
   user: string;
   assistant: string;
   games?: GameReference[];

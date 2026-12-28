@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { maxGamesPerReply } from './chat-cards';
 
 export const chatRequestSchema = z.object({
   message: z.string().trim().min(1),
@@ -24,18 +25,17 @@ const gameCardSchema = z.object({
 });
 
 const guidanceCardSchema = z.object({
-  action: z.string().min(1),
+  excerpt: z.string().min(1),
   sourceTitle: z.string().min(1),
   sourceUrl: z.url({ protocol: /^https$/ }),
 });
 
 const chatReplySchema = z.object({
   answer: z.string(),
-  games: z.array(gameCardSchema),
+  games: z.array(gameCardSchema).max(maxGamesPerReply),
   guidance: z.array(guidanceCardSchema),
 });
 export const chatResponseSchema = chatReplySchema.extend({ conversationId: z.uuid() });
 
 export type GameCard = z.infer<typeof gameCardSchema>;
 export type ChatReply = z.infer<typeof chatReplySchema>;
-export type ChatResponse = z.infer<typeof chatResponseSchema>;

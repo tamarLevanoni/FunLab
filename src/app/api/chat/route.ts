@@ -1,9 +1,7 @@
-import { handleTurn } from '@/server/agent/funlab-agent';
+import { runConversationTurn } from '@/server/temporal/client';
 import { chatRequestSchema } from '@/shared/chat-api-contract';
 
-// Validate the HTTP request and translate the agent's outcome to an API response.
 export async function POST(request: Request) {
-  // Invalid JSON follows the same 400 path as a request with missing or invalid fields.
   const body: unknown = await request.json().catch(() => null);
   const input = chatRequestSchema.safeParse(body);
 
@@ -12,11 +10,13 @@ export async function POST(request: Request) {
   }
 
   try {
-    const result = await handleTurn(input.data);
-    // Give the UI distinct outcomes so it can reset an expired chat and retry a busy one.
+    const { conversationId: existingId, turnId, message } = input.data;
+    // A retry can find its workflow before the browser receives a conversation ID.
+    const conversationId = existingId ?? turnId;
+    const result = await runConversationTurn({ conversationId, turnId, message, startConversation: !existingId });
     switch (result.status) {
       case 'answered':
-        return Response.json(result.response);
+        return Response.json({ conversationId, ...result.reply });
       case 'expired':
         return Response.json({ error: 'conversation_expired' }, { status: 404 });
       case 'busy':

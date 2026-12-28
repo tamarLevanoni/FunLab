@@ -6,7 +6,6 @@ import { NativeConnection, Worker } from '@temporalio/worker';
 import { POST } from '../src/app/api/chat/route';
 import type { TurnContext } from '../src/server/agent/conversation-state';
 import type { TurnPlan } from '../src/server/agent/interpret-message';
-import { conversationTaskQueue } from '../src/server/temporal/turn-contract';
 import { chatResponseSchema, type ChatRequest } from '../src/shared/chat-api-contract';
 
 function postTurn(request: ChatRequest) {
@@ -24,6 +23,13 @@ async function answerTurn(request: ChatRequest) {
 }
 
 test('the chat retries a submission without applying its correction twice', { timeout: 120_000 }, async (t) => {
+  const taskQueue = `funlab-chat-test-${randomUUID()}`;
+  const previousQueue = process.env.TEMPORAL_TASK_QUEUE;
+  process.env.TEMPORAL_TASK_QUEUE = taskQueue;
+  t.after(() => {
+    if (previousQueue === undefined) delete process.env.TEMPORAL_TASK_QUEUE;
+    else process.env.TEMPORAL_TASK_QUEUE = previousQueue;
+  });
   const address = process.env.TEMPORAL_ADDRESS;
   const connection = await Connection.connect({ address });
   t.after(() => connection.close());
@@ -31,8 +37,8 @@ test('the chat retries a submission without applying its correction twice', { ti
   t.after(() => nativeConnection.close());
   const client = new WorkflowClient({ connection });
 
-  const initial = { turnId: randomUUID(), message: '12 ילדים' };
-  const correction = 'עוד ארבעה הצטרפו';
+  const initial = { turnId: randomUUID(), message: '12 children' };
+  const correction = 'Four more joined';
   let firstAttempt = true;
   const entered = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
@@ -55,7 +61,7 @@ test('the chat retries a submission without applying its correction twice', { ti
   });
   const worker = await Worker.create({
     connection: nativeConnection,
-    taskQueue: conversationTaskQueue,
+    taskQueue,
     workflowsPath: require.resolve('../src/server/temporal/workflows'),
     activities: { interpretMessage },
   });
@@ -74,11 +80,8 @@ test('the chat retries a submission without applying its correction twice', { ti
         entered.promise,
         inFlight.then(() => assert.fail('The correction completed before its retry')),
       ]);
-      try {
-        assert.equal((await postTurn(submission)).status, 409);
-      } finally {
-        release.resolve();
-      }
+      assert.equal((await postTurn(submission)).status, 409);
+      release.resolve();
       const completed = await inFlight;
       assert.equal(completed.answer, '16 children now.');
       assert.deepEqual(await answerTurn(submission), completed);
