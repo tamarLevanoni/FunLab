@@ -115,7 +115,7 @@ export default function Chat() {
                     tabIndex={games.length > 1 ? 0 : undefined}
                   >
                     {games.map((game) => (
-                      <GameRecommendation key={game.id} game={game} hebrew={/\p{Script=Hebrew}/u.test(question)} />
+                      <GameRecommendation key={game.id} game={game} />
                     ))}
                   </div>
                 )}

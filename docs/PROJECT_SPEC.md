@@ -11,7 +11,7 @@ FunLab helps teachers, facilitators, and caregivers find documented, screen-free
 
 A short description of a group can start a search. Users can ask for game rules and facilitation advice in the same message. FunLab returns the part it can verify when the other part needs a clarification or a source is unavailable.
 
-The interface and source materials are in English. Direct conversational replies use the user’s language. A card in a reply to a Hebrew message uses **איך משחקים?** and **לעמוד המשחק**.
+The interface and source materials are in English. Direct conversational replies use the user’s language.
 
 ## How FunLab checks fit
 

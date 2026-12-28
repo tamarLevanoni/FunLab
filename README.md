@@ -115,7 +115,7 @@ The placeholder at `POST /api/custom-requests` returns `501` until submission is
 
 Run `npm run typecheck` and `npm run build` to check the app.
 
-- `npm run test:conversation:local` checks a short Hebrew conversation with a simulated model. It needs neither Temporal nor a Gemini key.
+- `npm run test:conversation:local` checks conversation follow-ups with a simulated model. It needs neither Temporal nor a Gemini key.
 - `npm run test:catalog` checks direct catalog lookups, constraint checks, and ranking.
 - `npm run test:workflow` starts test Workers and uses a dedicated local Temporal server. Use `localhost:7233` or set `TEMPORAL_ADDRESS`.
 - `npm run test:conversation` checks live replies. Start FunLab with your Gemini key in `.env.local` and build the full guidance index with `npm run rag:index`. The HTTP test uses `localhost:3000` unless you set `FUNLAB_TEST_URL`.
