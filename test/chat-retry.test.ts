@@ -48,8 +48,9 @@ test('the chat retries a submission without applying its correction twice', { ti
     }
     const participantCount = previousCount === undefined ? 12 : previousCount + 4;
     return {
-      updates: { participantCount: { min: participantCount, max: participantCount } },
-      intent: { type: 'reply', text: `${participantCount} children now.` },
+      request: { ...context.request, participantCount: { min: participantCount, max: participantCount } },
+      toolCalls: [],
+      text: `${participantCount} children now.`,
     };
   });
   const worker = await Worker.create({

@@ -27,12 +27,12 @@ test('short Hebrew turns keep the latest game order, group details and prioritie
     ...mirrorMoves, id: 'word-chain', name: 'Word Chain',
     instructions: 'Sit in a circle and add a word in turn. Everyone plays until time is up.',
   };
-  const recommend = { type: 'recommendGames', rankingQuery: null };
+  const call = (name: string, args: object) => ({ functionCall: { name, args } });
   const plans = new Map([
-    [group, { updates: facts, intent: { ...recommend, objectives: [] } }],
-    [priorities, { updates: {}, intent: { ...recommend, objectives } }],
-    [rules, { updates: {}, intent: { type: 'gameRules', game: { activityId: mirrorMoves.id } } }],
-    [correction, { updates: { participantCount: { min: 16, max: 16 } }, intent: { ...recommend, objectives } }],
+    [group, [call('updateGroup', facts), call('recommendGames', { objectives: [] })]],
+    [priorities, [call('recommendGames', { objectives })]],
+    [rules, [call('getGameRules', { game: { activityId: mirrorMoves.id } })]],
+    [correction, [call('updateGroup', { participantCount: { min: 16, max: 16 } }), call('recommendGames', { objectives })]],
   ]);
 
   const originalKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
@@ -50,7 +50,7 @@ test('short Hebrew turns keep the latest game order, group details and prioritie
     assert.ok(plan, `Unexpected user message: ${input.message}`);
     return Response.json({
       candidates: [{
-        content: { role: 'model', parts: [{ text: JSON.stringify(plan) }] },
+        content: { role: 'model', parts: plan },
         finishReason: 'STOP',
       }],
     });
@@ -90,7 +90,6 @@ test('short Hebrew turns keep the latest game order, group details and prioritie
 
 test('an age-14 classroom request suggests games immediately and skips them after a correction', async (t) => {
   const original = 'game for age 14, just for fun in classroom';
-  const recommend = { type: 'recommendGames', objectives: [], rankingQuery: null };
   const originalKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
   process.env.GOOGLE_GENERATIVE_AI_API_KEY = 'test-key';
   t.after(() => {
@@ -103,10 +102,12 @@ test('an age-14 classroom request suggests games immediately and skips them afte
     const updates = message === original
       ? { ageYears: { min: 14, max: 14 }, environment: 'classroom' }
       : { participantCount: { min: 20, max: 20 } };
-    const plan = { updates, intent: recommend };
     return Response.json({
       candidates: [{
-        content: { role: 'model', parts: [{ text: JSON.stringify(plan) }] },
+        content: { role: 'model', parts: [
+          { functionCall: { name: 'updateGroup', args: updates } },
+          { functionCall: { name: 'recommendGames', args: { objectives: [] } } },
+        ] },
         finishReason: 'STOP',
       }],
     });

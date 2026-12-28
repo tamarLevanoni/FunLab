@@ -1,8 +1,8 @@
 import type { ModelMessage } from 'ai';
 import type { z } from 'zod';
-import type { checkInput, gameObjective, preferenceField } from '../tools/catalog-schema';
+import type { gameObjective, GroupConstraints, preferenceField } from '../tools/catalog-schema';
 
-export type ActivityRequest = z.infer<typeof checkInput>['constraints'] & {
+export type ActivityRequest = GroupConstraints & {
   objectives?: z.infer<typeof gameObjective>[];
   preferredFields?: z.infer<typeof preferenceField>[];
 };
@@ -13,8 +13,7 @@ export type ConversationTurn = {
   user: string;
   assistant: string;
   games?: GameReference[];
-  recommended?: boolean;
-  searchExplanation?: string | null;
+  recommendedGameIds?: string[];
 };
 
 export type ChatState = {
@@ -26,8 +25,7 @@ export type TurnContext = ChatState & { message: string };
 
 export function conversationMessages({ message, request, history }: TurnContext): ModelMessage[] {
   const messages: ModelMessage[] = [];
-  const catalogReferences = history.flatMap(({ games, searchExplanation }, index) =>
-    games || searchExplanation ? [{ turn: index + 1, games, searchExplanation: searchExplanation ?? undefined }] : []);
+  const catalogReferences = history.flatMap(({ games }, index) => games ? [{ turn: index + 1, games }] : []);
   for (const { user, assistant } of history) {
     messages.push({ role: 'user', content: user }, { role: 'assistant', content: assistant });
   }

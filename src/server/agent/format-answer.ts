@@ -2,12 +2,12 @@ import type { ChatReply, GameCard } from '@/shared/chat-api-contract';
 import type { Activity } from '../tools/catalog-schema';
 import type { CatalogGame, CatalogResult } from '../services/catalog-service';
 import type { GuidanceResult } from '../rag/guidance-index';
-import type { ConversationTurn } from './conversation-state';
 
-export type CatalogAnswer =
+export type SourcedAnswer =
   | { type: 'recommendations'; result: CatalogResult }
   | { type: 'rules'; game: Activity | null }
-  | { type: 'unavailable' };
+  | { type: 'unavailable' }
+  | { type: 'guidance'; result: GuidanceResult };
 
 // Use fixed English labels and fallback messages.
 const answerText = {
@@ -43,50 +43,55 @@ function formatNamedGameIssue(issue: NonNullable<CatalogResult['namedGameIssue']
   }
 }
 
-export function formatSourcedReply(
-  catalog: CatalogAnswer | undefined,
-  guidance: GuidanceResult | undefined,
-): ChatReply & Pick<ConversationTurn, 'searchExplanation'> {
+export function formatSourcedReply(results: SourcedAnswer[]): ChatReply {
   const parts = new Set<string>();
-  let searchExplanation: ConversationTurn['searchExplanation'];
-  let cards: GameCard[] = [];
+  const cards = new Map<string, GameCard>();
+  const guidanceResults = results.flatMap((result) => result.type === 'guidance' ? [result.result] : []);
 
-  switch (catalog?.type) {
-    case 'recommendations': {
-      const { games, namedGameIssue, noMatchReason } = catalog.result;
-      searchExplanation = null;
-      if (namedGameIssue) {
-        searchExplanation = formatNamedGameIssue(namedGameIssue);
-        parts.add(searchExplanation);
-      } else if (games.length) {
-        parts.add(answerText.matches);
-        cards = games.map((game) => gameCard(game, false));
-      } else if (noMatchReason?.type === 'noMoreGames') {
-        parts.add(answerText.noMoreGames);
-      } else {
-        if (noMatchReason?.type === 'groupFit') {
-          searchExplanation = `One candidate was ${noMatchReason.name}. ${noMatchReason.reason}`;
-        } else if (noMatchReason?.type === 'objectiveFit') {
-          searchExplanation = answerText.objectiveFit;
+  for (const result of results) {
+    switch (result.type) {
+      case 'recommendations': {
+        const { games, namedGameIssue, noMatchReason, guidance } = result.result;
+        if (guidance) guidanceResults.push(guidance);
+        if (namedGameIssue) {
+          parts.add(formatNamedGameIssue(namedGameIssue));
+        } else if (games.length) {
+          parts.add(answerText.matches);
+          for (const game of games) {
+            const { id } = game.activity;
+            cards.set(id, gameCard(game, cards.get(id)?.showInstructions ?? false));
+          }
+        } else if (noMatchReason?.type === 'noMoreGames') {
+          parts.add(answerText.noMoreGames);
+        } else {
+          const reason = noMatchReason?.type === 'groupFit'
+            ? `One candidate was ${noMatchReason.name}. ${noMatchReason.reason}`
+            : noMatchReason?.type === 'objectiveFit' ? answerText.objectiveFit : '';
+          parts.add(reason ? `${answerText.noMatch} ${reason}` : answerText.noMatch);
         }
-        parts.add([answerText.noMatch, searchExplanation].filter(Boolean).join(' '));
+        break;
       }
-      break;
+      case 'rules': {
+        if (!result.game) {
+          parts.add(answerText.whichGame);
+          break;
+        }
+        const { id } = result.game;
+        cards.set(id, gameCard({ activity: result.game, fitNotes: cards.get(id)?.fitNotes }, true));
+        break;
+      }
+      case 'unavailable':
+        parts.add(answerText.unavailableCatalog);
+        break;
+      case 'guidance':
+        break;
     }
-    case 'rules':
-      if (catalog.game) cards = [gameCard({ activity: catalog.game }, true)];
-      else parts.add(answerText.whichGame);
-      break;
-    case 'unavailable':
-      parts.add(answerText.unavailableCatalog);
-      break;
   }
 
-  const guidanceResults = [guidance, catalog?.type === 'recommendations' ? catalog.result.guidance : undefined];
   const guidanceCards: ChatReply['guidance'] = [];
   const citedExcerpts = new Set<string>();
   for (const result of guidanceResults) {
-    if (!result || typeof result === 'string') continue;
+    if (typeof result === 'string') continue;
     const excerpt = `${result.sourceUrl}\n${result.recommendation}`;
     if (citedExcerpts.has(excerpt)) continue;
     citedExcerpts.add(excerpt);
@@ -95,8 +100,8 @@ export function formatSourcedReply(
   if (!guidanceCards.length && guidanceResults.includes('unavailable')) {
     parts.add(answerText.unavailableGuidance);
   }
-  if (!parts.size && !cards.length && !guidanceCards.length && guidanceResults.includes('insufficient')) {
+  if (!parts.size && !cards.size && !guidanceCards.length && guidanceResults.includes('insufficient')) {
     parts.add(answerText.insufficientGuidance);
   }
-  return { answer: [...parts].join('\n\n'), games: cards, guidance: guidanceCards, searchExplanation };
+  return { answer: [...parts].join('\n\n'), games: [...cards.values()], guidance: guidanceCards };
 }

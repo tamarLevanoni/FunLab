@@ -105,27 +105,22 @@ After an incompatible Workflow or Activity change, refresh FunLab to start a new
 
 `src/ui/Chat.tsx` posts the latest message with a `turnId` that it reuses on retries and the conversation ID when available. `src/app/api/chat/route.ts` validates the request and passes it to `handleTurn()` in `src/server/agent/funlab-agent.ts`. The Temporal client uses the first submission's ID to start or find the Workflow and sends each attempt as a `buildTurnReply` Update. Next.js waits for the result.
 
-The Worker runs the Workflow in `src/server/temporal/workflows.ts` and the Activities in `src/server/temporal/activities.ts`. The Workflow calls `resolveTurn()` for each message and saves the updated state after the reply is ready. The turn handler applies the facts and intent from Gemini, runs the requested lookups, and formats one reply. Rules and separate facilitation advice can run in parallel.
+The Worker runs the Workflow in `src/server/temporal/workflows.ts` and the Activities in `src/server/temporal/activities.ts`. The Workflow calls `resolveTurn()` for each message and saves the updated state after the reply is ready. It applies Gemini’s group updates, then runs the requested lookups in parallel and formats one reply. When Gemini requests no lookups, the Workflow returns its conversational text.
 
-`src/server/agent/interpret-message.ts` uses Gemini to capture group facts and objectives. The catalog excludes documented conflicts with hard requirements. Gemini checks up to 20 likely games and up to four more from guide criteria. The chat shows up to three suggestions with notes for uncertain details. Open searches skip games already recommended in the conversation.
+`src/server/agent/interpret-message.ts` gives Gemini tools to update group facts, recommend games, read rules, and search the guides. The catalog excludes documented conflicts with hard requirements. Gemini checks up to 20 likely games and up to four more from guide criteria. The chat shows up to three suggestions with notes for uncertain details. Open searches skip games already recommended in the conversation.
 
-The catalog MCP client runs inside the Worker. The placeholder at `POST /api/custom-requests` returns `501` until submission is implemented.
+The placeholder at `POST /api/custom-requests` returns `501` until submission is implemented.
 
 ## Run checks
 
 Run `npm run typecheck` and `npm run build` to check the app.
 
 - `npm run test:conversation:local` checks a short Hebrew conversation with a simulated model. It needs neither Temporal nor a Gemini key.
+- `npm run test:catalog` checks direct catalog lookups, constraint checks, and ranking.
 - `npm run test:workflow` starts test Workers and uses a dedicated local Temporal server. Use `localhost:7233` or set `TEMPORAL_ADDRESS`.
 - `npm run test:conversation` checks live replies. Start FunLab with your Gemini key in `.env.local` and build the full guidance index with `npm run rag:index`. The HTTP test uses `localhost:3000` unless you set `FUNLAB_TEST_URL`.
 
 See the [project specification](docs/PROJECT_SPEC.md) for the expected chat behavior.
-
-## Use the catalog from server code
-
-Use `withCatalogClient()` in `src/server/mcp/catalog-mcp.ts`. It connects a client and server in the same process and reads the local activity snapshot without credentials.
-
-Call `get_activity_details` with `{ "name": "Four Corners" }` or `{ "activityId": "playworks-four-corners" }`. Use `search_activities` to browse by title or tags. Call `check_activity_constraints` with the ID and known group details to see individual checks. Run `npm run test:catalog` for the MCP and shortlist checks.
 
 ## Inspect guidance retrieval
 

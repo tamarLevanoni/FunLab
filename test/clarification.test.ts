@@ -73,23 +73,23 @@ test('the chat explains how to check for four identifiable corners when the user
 
 test('Gemini captures every stated age in the group range and keeps it required', async () => {
   loadEnvConfig(process.cwd(), true);
-  const { updates, intent } = await interpretMessage({
+  const { request, toolCalls } = await interpretMessage({
     message: 'my kids are 8,6,4',
     request: { environment: 'parlor', participantCount: { min: 3, max: 3 } },
     history: [{ user: 'Find a game that is easy to play at home when it’s raining.', assistant: 'Here are some ideas.' }],
   });
-  assert.equal(intent.type, 'recommendGames');
-  assert.deepEqual(updates.ageYears, { min: 4, max: 8 });
-  assert.ok(!updates.preferredFields?.includes('ageYears'));
+  assert.ok(toolCalls.some(({ toolName }) => toolName === 'recommendGames'));
+  assert.deepEqual(request.ageYears, { min: 4, max: 8 });
+  assert.ok(!request.preferredFields?.includes('ageYears'));
 });
 
 test('Gemini converts Hebrew school grades to the same required age range as stated ages', async () => {
   loadEnvConfig(process.cwd(), true);
   for (const message of ['משחק לכיתה ג׳, בחצר', 'משחק לילדים בני 8–9, בחצר']) {
-    const { intent, updates } = await interpretMessage({ message, request: {}, history: [] });
-    assert.equal(intent.type, 'recommendGames');
-    assert.deepEqual(updates.ageYears, { min: 8, max: 9 });
-    assert.ok(!updates.preferredFields?.includes('ageYears'));
+    const { request, toolCalls } = await interpretMessage({ message, request: {}, history: [] });
+    assert.ok(toolCalls.some(({ toolName }) => toolName === 'recommendGames'));
+    assert.deepEqual(request.ageYears, { min: 8, max: 9 });
+    assert.ok(!request.preferredFields?.includes('ageYears'));
   }
 });
 
@@ -99,17 +99,17 @@ test('natural requests choose the right plan and preserve the user’s goals', a
   const plan = (message: string) => interpretMessage({ message, request: {}, history: [] });
 
   await t.test('a greeting produces a direct reply', async () => {
-    const { intent } = await plan('שלום!');
-    assert.equal(intent.type, 'reply');
-    assert.match(intent.text, /\p{Script=Hebrew}/u);
+    const { text, toolCalls } = await plan('שלום!');
+    assert.deepEqual(toolCalls, []);
+    assert.match(text, /\p{Script=Hebrew}/u);
   });
 
   await t.test('a social goal and a later correction keep the same purpose', async () => {
     const first = await plan(message);
-    const choice = first.intent;
-    assert.equal(choice.type, 'recommendGames');
+    const choice = first.toolCalls.find((call) => call.toolName === 'recommendGames')?.input;
+    assert.ok(choice);
     assert.ok(choice.rankingQuery);
-    assert.deepEqual(first.updates.participantCount, { min: 12, max: 12 });
+    assert.deepEqual(first.request.participantCount, { min: 12, max: 12 });
     const objective = choice.objectives.find(({ description, priority }) => priority === 'preferred' && /names|know|introduc|acquaint/i.test(description));
     assert.ok(objective, JSON.stringify(choice.objectives));
 
@@ -118,21 +118,21 @@ test('natural requests choose the right plan and preserve the user’s goals', a
       request: { participantCount: { min: 12, max: 12 }, objectives: choice.objectives },
       history: [{ user: message, assistant: 'אחפש משחק שיעזור להם להכיר.' }],
     });
-    const updated = later.intent;
-    assert.equal(updated.type, 'recommendGames');
+    const updated = later.toolCalls.find((call) => call.toolName === 'recommendGames')?.input;
+    assert.ok(updated);
     assert.ok(updated.rankingQuery);
-    assert.deepEqual(later.updates.participantCount, { min: 16, max: 16 });
+    assert.deepEqual(later.request.participantCount, { min: 16, max: 16 });
     assert.ok(updated.objectives.some(({ description, priority }) => priority === 'preferred' && /names|know|introduc|acquaint/i.test(description)));
   });
 
   await t.test('a bare group description asks for ideas', async () => {
-    const { intent, updates } = await plan('12 בני 8 בכיתה, 10 דקות, בלי ציוד');
-    assert.equal(intent.type, 'recommendGames');
-    assert.deepEqual(updates.participantCount, { min: 12, max: 12 });
-    assert.deepEqual(updates.ageYears, { min: 8, max: 8 });
-    assert.equal(updates.environment, 'classroom');
-    assert.deepEqual(updates.availableMinutes, { min: null, max: 10 });
-    assert.deepEqual(updates.availableMaterials, []);
+    const { request, toolCalls } = await plan('12 בני 8 בכיתה, 10 דקות, בלי ציוד');
+    assert.ok(toolCalls.some(({ toolName }) => toolName === 'recommendGames'));
+    assert.deepEqual(request.participantCount, { min: 12, max: 12 });
+    assert.deepEqual(request.ageYears, { min: 8, max: 8 });
+    assert.equal(request.environment, 'classroom');
+    assert.deepEqual(request.availableMinutes, { min: null, max: 10 });
+    assert.deepEqual(request.availableMaterials, []);
   });
 
   await t.test('a retraction removes the saved count and leaves its original message', async () => {
@@ -151,37 +151,38 @@ test('natural requests choose the right plan and preserve the user’s goals', a
     assert.equal(state.request.environment, 'classroom');
     assert.deepEqual(state.history.map(({ user }) => user), [original, message]);
     const followUp = await interpretMessage({ ...state, message: 'יש עוד רעיון?' });
-    assert.equal(followUp.intent.type, 'recommendGames');
-    assert.equal(followUp.updates.participantCount, undefined, 'The earlier count must not return from the transcript');
+    assert.ok(followUp.toolCalls.some(({ toolName }) => toolName === 'recommendGames'));
+    assert.equal(followUp.request.participantCount, undefined, 'The earlier count must not return from the transcript');
   });
 
   await t.test('required and preferred mechanics both survive', async () => {
-    const { intent: choice } = await plan('בלי הדחות, עדיף עם תנועה');
-    assert.equal(choice.type, 'recommendGames');
+    const { toolCalls } = await plan('בלי הדחות, עדיף עם תנועה');
+    const choice = toolCalls.find((call) => call.toolName === 'recommendGames')?.input;
+    assert.ok(choice);
     assert.ok(choice.objectives.some(({ description, priority }) => priority === 'required' && /eliminat|everyone|remain|all players/i.test(description)));
     assert.ok(choice.objectives.some(({ description, priority }) => priority === 'preferred' && /mov|active|physical/i.test(description)));
   });
 
   await t.test('a rainy day sets the venue and ease of play is a preference', async () => {
-    const { intent, updates } = await plan('Find a game that is easy to play at home when it’s raining.');
-    assert.equal(updates.environment, 'indoor');
-    assert.ok(!updates.preferredFields?.includes('environment'));
-    assert.equal(intent.type, 'recommendGames');
-    assert.ok(intent.objectives.some(({ priority }) => priority === 'preferred'));
-    assert.ok(intent.objectives.every(({ priority }) => priority === 'preferred'));
+    const { request, toolCalls } = await plan('Find a game that is easy to play at home when it’s raining.');
+    assert.equal(request.environment, 'indoor');
+    assert.ok(!request.preferredFields?.includes('environment'));
+    const choice = toolCalls.find((call) => call.toolName === 'recommendGames')?.input;
+    assert.ok(choice?.objectives.length);
+    assert.ok(choice.objectives.every(({ priority }) => priority === 'preferred'));
   });
 
   await t.test('a standalone advice question searches the guides', async () => {
-    const { intent } = await plan('איך לשלב ילדים ביישנים? רק עצת הנחיה, בלי להציע משחק.');
-    assert.equal(intent.type, 'adviceWithoutGames');
+    const { toolCalls } = await plan('איך לשלב ילדים ביישנים? רק עצת הנחיה, בלי להציע משחק.');
+    assert.deepEqual(toolCalls.map(({ toolName }) => toolName), ['findGuidance']);
   });
 
   for (const message of ['how to practice listening?', 'איך לשלב ילדים ביישנים?']) {
     await t.test(`${message} looks for games and a facilitation tip`, async () => {
-      const { intent } = await plan(message);
-      assert.equal(intent.type, 'recommendGames');
-      assert.ok(intent.objectives.length > 0);
-      assert.ok(intent.guidanceQuery);
+      const { toolCalls } = await plan(message);
+      const choice = toolCalls.find((call) => call.toolName === 'recommendGames')?.input;
+      assert.ok(choice?.objectives.length);
+      assert.ok(toolCalls.some(({ toolName }) => toolName === 'findGuidance'));
     });
   }
 

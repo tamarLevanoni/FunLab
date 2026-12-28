@@ -4,7 +4,7 @@ import { test, type TestContext } from 'node:test';
 import { Connection, WorkflowClient } from '@temporalio/client';
 import { NativeConnection, Worker } from '@temporalio/worker';
 import { conversationMessages, type ChatState, type TurnContext } from '../src/server/agent/conversation-state';
-import { interpretMessage, turnPlanSchema, type TurnIntent, type TurnPlan } from '../src/server/agent/interpret-message';
+import { interpretMessage, type TurnPlan } from '../src/server/agent/interpret-message';
 import { resolveTurn } from '../src/server/agent/resolve-turn';
 import { findGameIdeas, findGameRules } from '../src/server/temporal/activities';
 import { buildTurnReplyUpdate, conversationWorkflowType, type TurnResult, type TurnSubmission } from '../src/server/temporal/turn-contract';
@@ -14,7 +14,7 @@ test('Gemini receives the exact earlier messages, current facts and shown game r
   const messages = conversationMessages({
     message: 'Yes, and four more joined.', request: { participantCount: { min: 12, max: 12 } },
     history: [
-      { user: 'Can we play it with 12?', assistant: 'Check before playing: four corners.', games, recommended: true },
+      { user: 'Can we play it with 12?', assistant: 'Check before playing: four corners.', games },
       { user: 'What are the rules?', assistant: 'Choose a corner.' },
     ],
   });
@@ -33,38 +33,13 @@ test('Gemini receives the exact earlier messages, current facts and shown game r
   });
 });
 
-const emptyPlan = { updates: {} };
-const recommend = { type: 'recommendGames', objectives: [], rankingQuery: null } satisfies TurnIntent;
+const emptyPlan = { request: {}, text: '', toolCalls: [] } satisfies TurnPlan;
+const recommend = { toolName: 'recommendGames', input: { objectives: [] } } satisfies TurnPlan['toolCalls'][number];
+const gameRules = (game: { name: string } | { activityId: string } | null) =>
+  ({ toolName: 'getGameRules', input: { game } }) as const;
+const guidanceLookup = (query: string) => ({ toolName: 'findGuidance', input: { query } }) as const;
 
-test('each intent has its own fields and guidance can accompany a catalog request', () => {
-  const rankingQuery = 'What game mechanics support cooperation?';
-  const guidanceQuery = 'How can children choose a turn?';
-  for (const intent of [
-    { type: 'reply', text: 'Which group will play?' },
-    { type: 'explainSearch' },
-    recommend,
-    { ...recommend, rankingQuery, guidanceQuery },
-    { type: 'gameRules', game: { name: 'Four Corners' }, guidanceQuery },
-    { type: 'gameRules', game: null, guidanceQuery },
-    { type: 'adviceWithoutGames', query: guidanceQuery },
-  ]) {
-    assert.ok(turnPlanSchema.safeParse({ ...emptyPlan, intent }).success);
-  }
-  for (const intent of [
-    undefined,
-    [recommend, { type: 'adviceWithoutGames', query: guidanceQuery }],
-    { type: 'reply', text: ' ' },
-    { type: 'reply', text: 'Hello', guidanceQuery },
-    { type: 'recommendGames', objectives: [] },
-    { ...recommend, objectives: [{ description: 'Say names', priority: 'invalid', searchTerms: ['name'] }] },
-    { type: 'gameRules' },
-    { type: 'gameRules', game: { name: 'Four Corners', activityId: 'playworks-four-corners' } },
-  ]) {
-    assert.equal(turnPlanSchema.safeParse({ ...emptyPlan, intent }).success, false);
-  }
-});
-
-function mockGeminiPlan(t: TestContext, modelPlan: unknown) {
+function mockGeminiTurn(t: TestContext, parts: object[]) {
   const originalKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
   process.env.GOOGLE_GENERATIVE_AI_API_KEY = 'test-key';
   t.after(() => {
@@ -72,25 +47,26 @@ function mockGeminiPlan(t: TestContext, modelPlan: unknown) {
     else process.env.GOOGLE_GENERATIVE_AI_API_KEY = originalKey;
   });
   return t.mock.method(globalThis, 'fetch', async () => Response.json({
-    candidates: [{ content: { role: 'model', parts: [{ text: JSON.stringify(modelPlan) }] }, finishReason: 'STOP' }],
+    candidates: [{ content: { role: 'model', parts }, finishReason: 'STOP' }],
   }));
 }
 
 test('a priority-only turn makes the stored time required and preserves other preferences', async (t) => {
-  const fetchMock = mockGeminiPlan(t, { ...emptyPlan, updates: { priorities: { availableMinutes: 'required' } }, intent: recommend });
+  const fetchMock = mockGeminiTurn(t, [{
+    functionCall: { name: 'updateGroup', args: { requiredFields: ['availableMinutes'], reply: 'Got it.' } },
+  }]);
   const request: TurnContext['request'] = {
     availableMinutes: { min: null, max: 10 }, environment: 'classroom', preferredFields: ['availableMinutes', 'environment'],
   };
-  const plan = await interpretMessage({ request, message: 'The time limit is strict.', history: [] });
-  assert.deepEqual(plan.intent, recommend);
+  const plan = await interpretMessage({ request, message: 'The time limit is strict. Just acknowledge it.', history: [] });
+  assert.deepEqual(plan.toolCalls, []);
+  assert.equal(plan.text, 'Got it.');
   const [, options] = fetchMock.mock.calls[0].arguments;
   assert.ok(options);
-  const { generationConfig: { responseJsonSchema } } = JSON.parse(String(options.body));
-  const { oneOf, anyOf } = responseJsonSchema.properties.intent;
-  const variants: Array<{ properties: { type: { enum: string[] } } }> = oneOf ?? anyOf;
-  assert.deepEqual(variants.map(({ properties }) => properties.type.enum[0]), ['reply', 'explainSearch', 'recommendGames', 'gameRules', 'adviceWithoutGames']);
-  assert.deepEqual(plan.updates, { preferredFields: ['environment'] });
-  assert.deepEqual({ ...request, ...plan.updates }, {
+  const { tools: [{ functionDeclarations }] } = JSON.parse(String(options.body));
+  assert.deepEqual(functionDeclarations.map(({ name }: { name: string }) => name),
+    ['updateGroup', 'recommendGames', 'getGameRules', 'findGuidance']);
+  assert.deepEqual(plan.request, {
     availableMinutes: { min: null, max: 10 }, environment: 'classroom', preferredFields: ['environment'],
   });
 });
@@ -108,10 +84,10 @@ test('withdrawing a group fact removes it from the catalog request and keeps the
     },
     history: [{ user: original, assistant: 'Here are some games.' }],
   };
-  mockGeminiPlan(t, {
-    intent: recommend,
-    updates: { withdrawnFacts: ['participantCount'], availableMaterials: [] },
-  });
+  mockGeminiTurn(t, [
+    { functionCall: { name: 'recommendGames', args: recommend.input } },
+    { functionCall: { name: 'updateGroup', args: { withdrawnFacts: ['participantCount'], availableMaterials: [] } } },
+  ]);
   const lookup = t.mock.fn(async (_request: TurnContext['request']) => ({ games: [] }));
   const { state } = await resolveTurn(message, {
     interpretMessage, findGameIdeas: lookup, findGameRules, findGuidance: async () => [],
@@ -151,29 +127,29 @@ test('short follow-ups retain context, and mixed questions preserve each availab
   };
   const guidance = [{ action: guide.action, sourceTitle: guide.guideTitle, sourceUrl: guide.sourceUrl }];
   const aboutJoining = 'Include shy children in the game';
-  const plans: Record<string, TurnPlan> = {
-    [initial]: { ...emptyPlan, intent: { ...recommend, name: 'Four Corners' }, updates: {
+  const fourCorners = { ...recommend, input: { ...recommend.input, name: 'Four Corners' } };
+  const fourCornersRules = gameRules({ name: 'Four Corners' });
+  const plans: Record<string, Partial<TurnPlan>> = {
+    [initial]: { toolCalls: [fourCorners], request: {
       environment: 'classroom', participantCount: { min: 12, max: 12 }, ageYears: { min: 8, max: 8 }, availableMinutes: { min: null, max: 10 },
     } },
-    [confused]: { ...emptyPlan, intent: { type: 'reply', text: explanation } },
-    [rulesOnly]: { ...emptyPlan, intent: { type: 'gameRules', game: { name: 'Four Corners' } } },
-    [confirm]: { ...emptyPlan, intent: { ...recommend, name: 'Four Corners' }, updates: { participantCount: { min: 16, max: 16 } } },
-    [correction]: { ...emptyPlan, intent: { ...recommend, name: 'Four Corners' }, updates: { participantCount: { min: 14, max: 14 } } },
-    [mixed]: { ...emptyPlan, intent: { type: 'gameRules', game: { activityId: gameId }, guidanceQuery: aboutJoining } },
-    'איך משחקים בו, ואיך עוזרים למשתתף חדש?': { ...emptyPlan, intent: { type: 'gameRules', game: null, guidanceQuery: 'Help a newcomer join' } },
+    [confused]: { text: explanation },
+    [rulesOnly]: { toolCalls: [fourCornersRules] },
+    [confirm]: { toolCalls: [fourCorners], request: { participantCount: { min: 16, max: 16 } } },
+    [correction]: { toolCalls: [fourCorners], request: { participantCount: { min: 14, max: 14 } } },
+    [mixed]: { toolCalls: [gameRules({ activityId: gameId }), guidanceLookup(aboutJoining)] },
+    'איך משחקים בו, ואיך עוזרים למשתתף חדש?': { toolCalls: [gameRules(null), guidanceLookup('Help a newcomer join')] },
     'איך משחקים בשלישי, ואיך מסבירים לילד חדש?': {
-      ...emptyPlan, intent: { type: 'gameRules', game: { activityId: 'not-in-the-history' }, guidanceQuery: 'Explain joining to a new child' },
+      toolCalls: [gameRules({ activityId: 'not-in-the-history' }), guidanceLookup('Explain joining to a new child')],
     },
     'מה החוקים של Octopus, ואיך משלבים ילדים ביישנים?': {
-      ...emptyPlan, intent: { type: 'gameRules', game: { name: 'Octopus' }, guidanceQuery: 'Help shy children join' },
+      toolCalls: [gameRules({ name: 'Octopus' }), guidanceLookup('Help shy children join')],
     },
-    'בעצם 88': { ...emptyPlan, intent: recommend, updates: { participantCount: { min: 88, max: 88 } } },
-    'רק עצה, איך מלמדים לחכות לתור?': { ...emptyPlan, intent: { type: 'adviceWithoutGames', query: 'taking turns' } },
-    'מה החוקים של Four Corners, ואיך מנחים?': {
-      ...emptyPlan, intent: { type: 'gameRules', game: { name: 'Four Corners' }, guidanceQuery: 'offline' },
-    },
-    'רק רגע': { ...emptyPlan, intent: { type: 'reply', text: 'Okay.' } },
-    'שלום': { ...emptyPlan, intent: { type: 'reply', text: 'שלום!' } },
+    'בעצם 88': { toolCalls: [recommend], request: { participantCount: { min: 88, max: 88 } } },
+    'רק עצה, איך מלמדים לחכות לתור?': { toolCalls: [guidanceLookup('taking turns')] },
+    'מה החוקים של Four Corners, ואיך מנחים?': { toolCalls: [fourCornersRules, guidanceLookup('offline')] },
+    'רק רגע': { text: 'Okay.' },
+    'שלום': { text: 'שלום!' },
   };
 
   const holdEntered = Promise.withResolvers<void>();
@@ -187,7 +163,7 @@ test('short follow-ups retain context, and mixed questions preserve each availab
     }
     const plan = plans[context.message];
     assert.ok(plan, `Unexpected test turn: ${context.message}`);
-    return plan;
+    return { ...emptyPlan, ...plan, request: { ...context.request, ...plan.request } };
   });
   const ideas = t.mock.fn(async (...args: Parameters<typeof findGameIdeas>) => {
     if (args[0].participantCount?.min === 88) throw new Error('Catalog unavailable');

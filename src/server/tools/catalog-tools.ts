@@ -1,43 +1,39 @@
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { z } from 'zod';
-import { activitySchema, type Activity, type Check, type RequestedVenue } from './catalog-schema';
-import type { candidateInput, candidateOutput, checkInput, checkOutput, detailsInput, detailsOutput, searchInput, searchOutput } from './catalog-schema';
+import { activitySchema, type Activity, type RequestedVenue } from './catalog-schema';
+import type { candidateInput, detailsInput, GroupConstraints, preferenceField } from './catalog-schema';
 
-type Fit = Pick<Check, 'status' | 'reason'>;
+// Missing evidence calls for a check, while a documented conflict can exclude a game.
+type Fit = { status: 'supported' | 'conflicting' | 'unknown'; reason: string };
+type Check = Fit & { field: z.infer<typeof preferenceField> };
 type Range = { min: number | null; max: number | null };
-type Candidate = z.infer<typeof candidateOutput>['candidates'][number];
+export type Candidate = { activity: Activity; fitNotes: string[] };
+type CandidateResult = {
+  candidates: Candidate[];
+  namedGame?: { status: 'found'; name: string; blocker?: Check } | { status: 'not_found' | 'ambiguous'; name: string };
+  rejectionExample?: { name: string; blocker: Check };
+};
 const catalogSchema = z.array(activitySchema).min(1);
+let catalog: Promise<Activity[]> | undefined;
+
+// Share the validated catalog across lookups and allow a later lookup to retry a failed read.
+export function readCatalog() {
+  catalog ??= loadCatalog().catch((cause: unknown) => {
+    catalog = undefined;
+    throw new Error('The activity catalog is unavailable.', { cause });
+  });
+  return catalog;
+}
 
 // Read and validate the local catalog, including the uniqueness of activity IDs.
-export async function loadCatalog(): Promise<Activity[]> {
+async function loadCatalog(): Promise<Activity[]> {
   const text = await readFile(resolve('data/catalog/activities.json'), 'utf8');
   const activities = catalogSchema.parse(JSON.parse(text));
   if (new Set(activities.map(({ id }) => id)).size !== activities.length) {
     throw new Error('Activity IDs in the catalog must be unique.');
   }
   return activities;
-}
-
-// Find candidates by name and exact tags while keeping tool results small.
-export function searchActivities(
-  catalog: Activity[],
-  { name, tags = [], limit = 10 }: z.infer<typeof searchInput>,
-): z.infer<typeof searchOutput> {
-  const query = name?.toLowerCase() ?? '';
-  const requestedTags = tags.map((tag) => tag.toLowerCase());
-  const candidates = catalog.filter((activity) => matchesSearch(activity, query, requestedTags));
-  // Rank an exact name match before partial matches, then order by name and ID.
-  candidates.sort((left, right) => (
-    Number(right.name.toLowerCase() === query) - Number(left.name.toLowerCase() === query)
-    || left.name.localeCompare(right.name, 'en') || left.id.localeCompare(right.id, 'en')
-  ));
-  return { activities: candidates.slice(0, limit).map(({ id, name, tags }) => ({ id, name, tags })) };
-}
-
-function matchesSearch(activity: Activity, name: string, tags: string[]) {
-  return activity.name.toLowerCase().includes(name)
-    && tags.every((tag) => activity.tags.some((activityTag) => activityTag.toLowerCase() === tag));
 }
 
 function activitiesByName(catalog: Activity[], name: string): Activity[] {
@@ -48,10 +44,9 @@ function activitiesByName(catalog: Activity[], name: string): Activity[] {
 }
 
 // Resolve an ID or a title that identifies a single documented activity.
-export function getActivityDetails(catalog: Activity[], { activityId, name }: z.infer<typeof detailsInput>): z.infer<typeof detailsOutput> {
+export function getActivityDetails(catalog: Activity[], { activityId, name }: z.infer<typeof detailsInput>): Activity | null {
   const matches = name ? activitiesByName(catalog, name) : catalog.filter(({ id }) => id === activityId);
-  const activity = matches.length === 1 ? matches[0] : null;
-  return { status: activity ? 'found' : 'not_found', activity };
+  return matches.length === 1 ? matches[0] : null;
 }
 
 function checkRange(range: Range | null, requested: Range, label: string): Fit {
@@ -132,22 +127,9 @@ function checkEnvironment(environments: Activity['environments'], environment: R
   return { status: 'unknown', reason: `The catalog does not verify suitability for ${label}.` };
 }
 
-// Report the fit of group details that the caller supplied.
-export function checkActivityConstraints(
-  catalog: Activity[],
-  { activityId, constraints }: z.infer<typeof checkInput>,
-): z.infer<typeof checkOutput> {
-  const { activity } = getActivityDetails(catalog, { activityId });
-  if (!activity) return { activityId, status: 'not_found', checks: [] };
-  const checks = evaluateActivityConstraints(activity, constraints);
-  const status = checks.some((check) => check.status === 'conflicting') ? 'conflicting'
-    : checks.length && checks.every((check) => check.status === 'supported') ? 'supported' : 'unknown';
-  return { activityId, status, checks };
-}
-
-function evaluateActivityConstraints(
+export function evaluateActivityConstraints(
   activity: Activity,
-  constraints: z.infer<typeof checkInput>['constraints'],
+  constraints: GroupConstraints,
 ): Check[] {
   const { ageYears, participantCount, availableMinutes, availableMaterials, environment } = constraints;
   const checks: Check[] = [];
@@ -172,12 +154,12 @@ function evaluateActivityConstraints(
 export function findActivityCandidates(
   catalog: Activity[],
   { name, constraints, excludeActivityIds, preferredFields = [] }: z.infer<typeof candidateInput>,
-): z.infer<typeof candidateOutput> {
+): CandidateResult {
   const preferred = new Set<string>(preferredFields);
   const excluded = new Set(name ? undefined : excludeActivityIds);
   const activities = name ? activitiesByName(catalog, name) : catalog;
   const candidates: Candidate[] = [];
-  let namedGame: z.infer<typeof candidateOutput>['namedGame'];
+  let namedGame: CandidateResult['namedGame'];
   let closestRejection: { name: string; blockers: Check[] } | undefined;
   if (name) {
     namedGame = activities.length === 1
@@ -204,7 +186,7 @@ export function findActivityCandidates(
 
 function checkCandidate(
   activity: Activity,
-  constraints: z.infer<typeof checkInput>['constraints'],
+  constraints: GroupConstraints,
   preferred: ReadonlySet<string>,
 ): { candidate: Candidate } | { blockers: Check[] } {
   const checks = evaluateActivityConstraints(activity, constraints);

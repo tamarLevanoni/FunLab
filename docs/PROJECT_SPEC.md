@@ -33,8 +33,8 @@ Each chat tab has its own conversation. Refreshing the page starts a new one.
 
 - **Next.js** serves the chat and sends each message to Temporal.
 - **Temporal** runs one workflow per conversation. It processes one message at a time and saves the updated facts and conversation history once the reply is ready.
-- **The turn handler** applies the facts and intent Gemini identifies, consults the catalog or guides as needed, and formats one reply.
-- **The catalog** holds documented game rules and requirements. The Worker reads it through a local, read-only MCP service and checks group constraints before recommending games.
+- **The turn handler** applies group updates from Gemini, then runs any requested catalog and guide tools and formats their results. If Gemini requests no lookups, the handler returns its conversational text.
+- **The catalog** holds documented game rules and requirements. The Worker calls the catalog functions directly to read rules and check group constraints before recommending games.
 - **The guidance library** contains [professional guides](../data/knowledge/sources.json) on child development, social skills, and game facilitation. The Worker searches a generated index and verifies excerpts against the guide text. If guidance is unavailable, the catalog can still return game recommendations.
 
 See the [README](../README.md) for setup, operation, and verification commands.

@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import type { ActivityRequest } from '../src/server/agent/conversation-state';
 import { formatSourcedReply } from '../src/server/agent/format-answer';
 import { resolveTurn } from '../src/server/agent/resolve-turn';
-import { withCatalogClient } from '../src/server/mcp/catalog-mcp';
 import { findGameIdeas, findGameRules, reviewRankedCandidates } from '../src/server/services/catalog-service';
-import { activitySchema, candidateOutput, checkInput, checkOutput, type Activity } from '../src/server/tools/catalog-schema';
+import { activitySchema, groupConstraints, type Activity, type GroupConstraints } from '../src/server/tools/catalog-schema';
+import { evaluateActivityConstraints, getActivityDetails, readCatalog } from '../src/server/tools/catalog-tools';
 
 const requiredObjective = { description: 'Players take turns.', priority: 'required' as const, searchTerms: ['take turns'] };
 const guideObjective = { description: 'Pair work.', priority: 'preferred' as const, searchTerms: ['partner'] };
@@ -32,25 +31,28 @@ function matchRules(games: ReturnType<typeof game>[], withGuide: boolean) {
 const baseline = Array.from({ length: 20 }, (_, index) => game(index + 1, turnRule));
 
 test('missing guide evidence is shown only when there is nothing else to show', () => {
-  const suggested = formatSourcedReply({
+  const suggested = formatSourcedReply([{
     type: 'recommendations',
     result: { games: [{ activity: game(1, turnRule).activity, fitNotes: ['Check the player range.'] }], guidance: 'insufficient' },
-  }, undefined);
+  }]);
   assert.equal(suggested.answer, 'These games look like a good fit.');
   assert.deepEqual(suggested.games[0]?.fitNotes, ['Check the player range.']);
 
-  const rules = formatSourcedReply({ type: 'rules', game: game(1, turnRule).activity }, 'insufficient');
+  const rules = formatSourcedReply([{ type: 'rules', game: game(1, turnRule).activity }, { type: 'guidance', result: 'insufficient' }]);
   assert.equal(rules.answer, '');
   assert.equal(rules.games[0]?.instructions, turnRule);
 
-  const standalone = formatSourcedReply(undefined, 'insufficient');
+  const standalone = formatSourcedReply([{ type: 'guidance', result: 'insufficient' }]);
   assert.equal(standalone.answer, 'I couldn’t find a supported answer in the available guides.');
 
   const guide = {
     action: 'Ask each player to listen until their partner finishes.',
     guideTitle: 'Play guide', sourceUrl: 'https://example.com/guide', recommendation: 'Let the speaker finish.',
   };
-  const mixed = formatSourcedReply({ type: 'recommendations', result: { games: [], guidance: 'unavailable' } }, guide);
+  const mixed = formatSourcedReply([
+    { type: 'recommendations', result: { games: [], guidance: 'unavailable' } },
+    { type: 'guidance', result: guide },
+  ]);
   assert.equal(mixed.answer, 'I couldn’t verify a match in the catalog.');
   assert.deepEqual(mixed.guidance, [{ action: guide.action, sourceTitle: guide.guideTitle, sourceUrl: guide.sourceUrl }]);
 });
@@ -78,8 +80,9 @@ function mockObjectiveReview(
 test('a classroom search shows games and their space requirements without waiting for confirmation', async () => {
   const first = await resolveTurn('12 eight-year-olds in a classroom, 10 minutes, no equipment', {
     interpretMessage: async () => ({
-      intent: { type: 'recommendGames', objectives: [], rankingQuery: null },
-      updates: {
+      text: '',
+      toolCalls: [{ toolName: 'recommendGames', input: { objectives: [] } }],
+      request: {
         ageYears: { min: 8, max: 8 }, participantCount: { min: 12, max: 12 },
         environment: 'classroom', availableMinutes: { min: null, max: 10 }, availableMaterials: [],
       },
@@ -95,27 +98,28 @@ test('a classroom search shows games and their space requirements without waitin
 test('open searches skip cards previously suggested, while direct rules can repeat them', async (t) => {
   const birdsId = 'draper-4-birds-fly';
   const kaleidoscopeId = 'bancroft-122-kaleidoscope';
-  const intent = { type: 'recommendGames' as const, objectives: [], rankingQuery: null };
+  const recommend = { toolName: 'recommendGames' as const, input: { objectives: [] } };
+  const empty = { text: '', request: {} };
   const lookup = t.mock.fn(findGameIdeas);
   const dependencies = { findGameIdeas: lookup, findGameRules, findGuidance: async () => [] };
   const first = await resolveTurn('Can we play Birds Fly?', {
     ...dependencies,
-    interpretMessage: async () => ({ intent: { ...intent, name: 'Birds Fly' }, updates: {} }),
+    interpretMessage: async () => ({ ...empty, toolCalls: [{ ...recommend, input: { objectives: [], name: 'Birds Fly' } }] }),
   });
   assert.deepEqual(first.reply.games.map(({ id }) => id), [birdsId]);
 
   const rules = await resolveTurn('Show me the rules for Birds Fly', {
     ...dependencies,
-    interpretMessage: async () => ({ intent: { type: 'gameRules', game: { activityId: birdsId } }, updates: {} }),
+    interpretMessage: async () => ({ ...empty, toolCalls: [{ toolName: 'getGameRules', input: { game: { activityId: birdsId } } }] }),
   }, first.state);
   assert.equal(rules.reply.games[0]?.id, birdsId);
   const otherRules = await resolveTurn('How do we play Kaleidoscope?', {
     ...dependencies,
-    interpretMessage: async () => ({ intent: { type: 'gameRules', game: { name: 'Kaleidoscope' } }, updates: {} }),
+    interpretMessage: async () => ({ ...empty, toolCalls: [{ toolName: 'getGameRules', input: { game: { name: 'Kaleidoscope' } } }] }),
   }, rules.state);
   assert.equal(otherRules.reply.games[0]?.id, kaleidoscopeId);
 
-  const openSearch = { ...dependencies, interpretMessage: async () => ({ intent, updates: {} }) };
+  const openSearch = { ...dependencies, interpretMessage: async () => ({ ...empty, toolCalls: [recommend] }) };
   const next = await resolveTurn('More games', openSearch, otherRules.state);
   const proposed = next.reply.games.map(({ id }) => id);
   assert.equal(proposed.length, 3);
@@ -132,8 +136,9 @@ test('a named fit check accepts time in the documented range and explains a mism
   async function reply(message: string, facts: Pick<ActivityRequest, 'participantCount' | 'availableMinutes'>) {
     const { state } = await resolveTurn(message, {
       interpretMessage: async () => ({
-        updates: facts,
-        intent: { type: 'recommendGames', name: 'Four Corners', objectives: [], rankingQuery: null },
+        request: facts,
+        text: '',
+        toolCalls: [{ toolName: 'recommendGames', input: { name: 'Four Corners', objectives: [] } }],
       }),
       findGameIdeas, findGameRules, findGuidance: async () => [],
     });
@@ -274,27 +279,27 @@ test('open age bounds and missing group size use catalog evidence', async () => 
 });
 
 test('equipment alternatives, optional items, and venue categories are checked explicitly', async () => {
-  async function checks(activityId: string, constraints: Parameters<typeof checkInput.parse>[0]) {
-    return withCatalogClient(async (client) => {
-      const result = await client.callTool({ name: 'check_activity_constraints', arguments: { activityId, constraints } });
-      return checkOutput.parse(result.structuredContent).checks;
-    });
+  const catalog = await readCatalog();
+  function checks(activityId: string, constraints: GroupConstraints) {
+    const activity = getActivityDetails(catalog, { activityId });
+    assert.ok(activity);
+    return evaluateActivityConstraints(activity, constraints);
   }
   const arena = 'playworks-skill-guide-arena-flag-tag';
-  assert.equal((await checks(arena, { availableMaterials: ['bandanas'] }))[0].status, 'supported');
-  assert.equal((await checks(arena, { availableMaterials: ['20 bandanas'] }))[0].status, 'supported');
-  assert.equal((await checks(arena, { availableMaterials: [] }))[0].status, 'conflicting');
+  assert.equal(checks(arena, { availableMaterials: ['bandanas'] })[0].status, 'supported');
+  assert.equal(checks(arena, { availableMaterials: ['20 bandanas'] })[0].status, 'supported');
+  assert.equal(checks(arena, { availableMaterials: [] })[0].status, 'conflicting');
   const saturn = 'equitas-play-it-fair-from-saturn-to-jupiter';
-  assert.equal((await checks(saturn, { availableMaterials: ['1 backpack'] }))[0].status, 'unknown');
-  assert.equal((await checks(saturn, { availableMaterials: ['4 backpacks'] }))[0].status, 'supported');
+  assert.equal(checks(saturn, { availableMaterials: ['1 backpack'] })[0].status, 'unknown');
+  assert.equal(checks(saturn, { availableMaterials: ['4 backpacks'] })[0].status, 'supported');
   const zoo = 'hop-skip-physical-literacy-loose-at-the-zoo';
-  assert.equal((await checks(zoo, { availableMaterials: ['two ropes'] }))[0].status, 'supported');
+  assert.equal(checks(zoo, { availableMaterials: ['two ropes'] })[0].status, 'supported');
   const pacman = 'playworks-skill-guide-pacman-tag';
-  assert.equal((await checks(pacman, { environment: 'gymnasium' }))[0].status, 'supported');
-  assert.equal((await checks(pacman, { environment: 'indoor' }))[0].status, 'unknown');
-  assert.equal((await checks(pacman, { environment: 'classroom' }))[0].status, 'unknown');
-  assert.equal((await checks(pacman, { environment: { other: 'library' } }))[0].status, 'unknown');
-  assert.equal(checkInput.safeParse({ activityId: pacman, constraints: { environment: 'gym' } }).success, false);
+  assert.equal(checks(pacman, { environment: 'gymnasium' })[0].status, 'supported');
+  assert.equal(checks(pacman, { environment: 'indoor' })[0].status, 'unknown');
+  assert.equal(checks(pacman, { environment: 'classroom' })[0].status, 'unknown');
+  assert.equal(checks(pacman, { environment: { other: 'library' } })[0].status, 'unknown');
+  assert.equal(groupConstraints.safeParse({ environment: 'gym' }).success, false);
 
   const facts = { name: 'Arena Flag Tag', participantCount: { min: 12, max: 12 } };
   assert.match((await findGameIdeas(facts)).games[0]?.fitNotes?.join(' ') ?? '', /required equipment/);
@@ -346,32 +351,10 @@ test('only documented conflicts disqualify candidates and out-of-range reviews a
   assert.deepEqual(ranked[1]?.fitNotes, ['Check whether it supports: Players take turns.']);
 });
 
-test('looking up rules by ID or title uses one MCP call and rejects ambiguous titles', async (t) => {
-  const call = t.mock.method(Client.prototype, 'callTool');
+test('rules lookup accepts one ID or title and rejects ambiguous titles', async () => {
   assert.equal((await findGameRules({ activityId: 'playworks-four-corners' }))?.name, 'Four Corners');
   assert.equal((await findGameRules({ name: 'Octopus' }))?.name, 'Octopus');
   assert.equal((await findGameRules({ name: 'four corner' }))?.name, 'Four Corners');
   assert.equal(await findGameRules({ name: 'ball' }), null);
-  assert.deepEqual(call.mock.calls.map(({ arguments: [request] }) => request.name), Array(4).fill('get_activity_details'));
-});
-
-test('MCP returns concise candidates and keeps compatibility checks available on demand', async () => {
-  await withCatalogClient(async (client) => {
-    const activityId = 'playworks-four-corners';
-    const tools = await client.listTools();
-    const lookup = tools.tools.find(({ name }) => name === 'get_activity_details');
-    assert.equal(lookup?.inputSchema.type, 'object');
-    const invalid = await client.callTool({ name: 'get_activity_details', arguments: { activityId, name: 'Four Corners' } });
-    assert.equal(invalid.isError, true);
-
-    const constraints = { participantCount: { min: 12, max: 12 }, availableMinutes: { min: null, max: 10 } };
-    const result = await client.callTool({ name: 'find_activity_candidates', arguments: { name: 'Four Corners', constraints } });
-    const { candidates } = candidateOutput.parse(result.structuredContent);
-    assert.equal(candidates.length, 1);
-    assert.equal(candidates[0]?.activity.id, activityId);
-    assert.deepEqual(candidates[0]?.fitNotes, []);
-    assert.deepEqual(candidates[0]?.activity.constraints, ['four identifiable corners']);
-    const checked = await client.callTool({ name: 'check_activity_constraints', arguments: { activityId, constraints } });
-    assert.equal(checkOutput.parse(checked.structuredContent).status, 'supported');
-  });
+  await assert.rejects(findGameRules({ activityId: 'playworks-four-corners', name: 'Four Corners' }), /Provide one activity ID or title/);
 });
