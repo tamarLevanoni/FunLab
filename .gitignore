@@ -8,3 +8,4 @@ next-env.d.ts
 *.sqlite*
 .DS_Store
 data/knowledge/.rag-index*.json*
+data/
